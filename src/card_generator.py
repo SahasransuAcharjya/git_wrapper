@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import html
+import json
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -403,13 +405,38 @@ def render_wrapped_html(stats: dict[str, Any]) -> str:
 """
 
 
+def _write_output(output_path: str, content: str) -> str:
+    """Write UTF-8 content to output_path, creating parent directories if needed."""
+    target = Path(output_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+    return str(target)
+
+
+def _json_default(value: Any) -> str:
+    """Serialize date/datetime or fallback objects cleanly for JSON export."""
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    return str(value)
+
+
 def export_wrapped_html(
     stats: dict[str, Any],
     output_path: str = "output/wrapped_2026.html",
 ) -> str:
     """Export a self-contained Neon Noir HTML card and return the written file path."""
-    target = Path(output_path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    html_content = render_wrapped_html(stats)
-    target.write_text(html_content, encoding="utf-8")
-    return str(target)
+    return _write_output(output_path, render_wrapped_html(stats))
+
+
+def export_wrapped_json(
+    stats: dict[str, Any],
+    output_path: str = "output/wrapped_2026.json",
+) -> str:
+    """Export the wrapped analytics dictionary as formatted JSON (indent=2)."""
+    formatted = json.dumps(
+        stats,
+        indent=2,
+        ensure_ascii=False,
+        default=_json_default,
+    )
+    return _write_output(output_path, f"{formatted}\n")
