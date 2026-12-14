@@ -2,3 +2,6 @@ __pycache__/
 .env
 .venv/
 output/
+node_modules/
+.next/
+next-env.d.ts
