@@ -52,7 +52,13 @@ export async function GET(
     });
   } catch (err) {
     if (err instanceof GitHubFetchError) {
-      return Response.json({ error: err.message }, { status: err.statusCode });
+      return Response.json(
+        {
+          error: err.message,
+          rateLimitResetAt: err.rateLimitResetAt,
+        },
+        { status: err.statusCode }
+      );
     }
     return Response.json(
       { error: "Failed to fetch wrapped summary." },

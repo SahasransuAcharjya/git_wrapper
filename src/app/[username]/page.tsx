@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { auth } from "@/auth";
 import { GitHubSignInButton } from "@/components/GitHubSignInButton";
+import { RateLimitNotice } from "@/components/RateLimitNotice";
 import {
   GitHubFetchError,
   getWrappedSummary,
@@ -47,11 +48,13 @@ async function fetchWrappedWithSessionToken(
       }
       const errBody = (await response.json().catch(() => ({}))) as {
         error?: string;
+        rateLimitResetAt?: number | null;
       };
       if (response.status >= 400 && response.status < 500) {
         throw new GitHubFetchError(
           errBody.error || `GitHub API error (${response.status})`,
-          response.status
+          response.status,
+          errBody.rateLimitResetAt ?? null
         );
       }
     } catch (err) {
@@ -159,6 +162,16 @@ export default async function UserWrappedPage({
       err instanceof Error
         ? err.message
         : "Unable to load GitHub Wrapped stats right now.";
+    const isRateLimit =
+      err instanceof GitHubFetchError &&
+      (err.statusCode === 403 ||
+        err.statusCode === 429 ||
+        err.rateLimitResetAt !== null);
+    const resetAtMs =
+      err instanceof GitHubFetchError && err.rateLimitResetAt
+        ? err.rateLimitResetAt
+        : Date.now() + 60_000;
+
     return (
       <main
         style={{
@@ -177,12 +190,17 @@ export default async function UserWrappedPage({
             borderRadius: "18px",
             border: "1px solid rgba(0, 240, 255, 0.35)",
             backgroundColor: "#0b1018",
+            boxShadow: "0 0 28px rgba(0, 240, 255, 0.12)",
           }}
         >
-          <h1 style={{ margin: "0 0 10px 0", color: "#00f0ff" }}>
+          <h1 style={{ margin: "0 0 12px 0", color: "#00f0ff" }}>
             GitHub Wrapped {year}
           </h1>
-          <p style={{ margin: "0 0 18px 0", color: "#cbd5e1" }}>{message}</p>
+          {isRateLimit ? (
+            <RateLimitNotice resetAtMs={resetAtMs} message={message} />
+          ) : (
+            <p style={{ margin: "0 0 18px 0", color: "#cbd5e1" }}>{message}</p>
+          )}
           <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", alignItems: "center" }}>
             <GitHubSignInButton
               currentUsername={username}

@@ -69,11 +69,17 @@ export interface GetWrappedOptions {
 
 export class GitHubFetchError extends Error {
   statusCode: number;
+  rateLimitResetAt: number | null;
 
-  constructor(message: string, statusCode: number) {
+  constructor(
+    message: string,
+    statusCode: number,
+    rateLimitResetAt: number | null = null
+  ) {
     super(message);
     this.name = "GitHubFetchError";
     this.statusCode = statusCode;
+    this.rateLimitResetAt = rateLimitResetAt;
   }
 }
 
@@ -201,9 +207,22 @@ async function githubFetch(
     response.status === 429 ||
     apiMessage.toLowerCase().includes("rate limit")
   ) {
+    const resetHeader = response.headers.get("x-ratelimit-reset");
+    const retryAfterHeader = response.headers.get("retry-after");
+    let resetAtMs: number | null = null;
+
+    if (resetHeader && /^\d+$/.test(resetHeader.trim())) {
+      resetAtMs = Number(resetHeader.trim()) * 1000;
+    } else if (retryAfterHeader && /^\d+$/.test(retryAfterHeader.trim())) {
+      resetAtMs = Date.now() + Number(retryAfterHeader.trim()) * 1000;
+    } else {
+      resetAtMs = Date.now() + 60_000;
+    }
+
     throw new GitHubFetchError(
       "GitHub API rate limit exceeded.",
-      response.status
+      response.status,
+      resetAtMs
     );
   }
 

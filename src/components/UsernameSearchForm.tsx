@@ -3,7 +3,15 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
-export function UsernameSearchForm() {
+interface UsernameSearchFormProps {
+  placeholder?: string;
+  buttonLabel?: string;
+}
+
+export function UsernameSearchForm({
+  placeholder = "Enter GitHub username (e.g. octocat)",
+  buttonLabel = "Generate Wrapped",
+}: UsernameSearchFormProps) {
   const router = useRouter();
   const [username, setUsername] = useState("");
   const [loading, setLoading] = useState(false);
@@ -61,7 +69,7 @@ export function UsernameSearchForm() {
           type="text"
           value={username}
           onChange={(e) => setUsername(e.target.value)}
-          placeholder="Enter GitHub username (e.g. octocat)"
+          placeholder={placeholder}
           aria-label="GitHub username"
           disabled={loading}
           style={{
@@ -93,7 +101,7 @@ export function UsernameSearchForm() {
             boxShadow: "0 0 18px rgba(0, 240, 255, 0.16)",
           }}
         >
-          {loading ? "Generating..." : "Generate Wrapped"}
+          {loading ? "Generating..." : buttonLabel}
         </button>
       </div>
       {error ? (
