@@ -1,15 +1,23 @@
 import Link from "next/link";
 import { GitHubSignInButton } from "@/components/GitHubSignInButton";
+import { RecentWrapsGrid } from "@/components/RecentWrapsGrid";
+import { UsernameSearchForm } from "@/components/UsernameSearchForm";
+import { getRecentWraps } from "@/lib/recent-wraps";
+
+export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
+  const recentWraps = await getRecentWraps();
+
   return (
     <main
       style={{
         minHeight: "100vh",
         display: "flex",
+        flexDirection: "column",
         alignItems: "center",
         justifyContent: "center",
-        padding: "24px",
+        padding: "32px 24px",
         backgroundImage:
           "radial-gradient(circle at 20% 20%, rgba(0, 240, 255, 0.12), transparent 45%)",
       }}
@@ -17,7 +25,7 @@ export default async function HomePage() {
       <section
         style={{
           width: "100%",
-          maxWidth: "600px",
+          maxWidth: "660px",
           background: "linear-gradient(160deg, #0e1420, #070a10)",
           border: "1px solid rgba(0, 240, 255, 0.35)",
           borderRadius: "20px",
@@ -40,12 +48,14 @@ export default async function HomePage() {
         <h1 style={{ margin: "0 0 12px 0", fontSize: "2rem" }}>
           Neon Noir Developer Cards
         </h1>
-        <p style={{ margin: "0 0 24px 0", color: "#94a3b8", lineHeight: 1.6 }}>
-          Visit <code style={{ color: "#00f0ff" }}>/&lt;username&gt;</code> to
-          view a developer&apos;s 2026 GitHub Wrapped card with dynamic{" "}
-          <code style={{ color: "#00f0ff" }}>1200×630</code> OpenGraph previews
-          for X, LinkedIn, and WhatsApp.
+        <p style={{ margin: "0 0 22px 0", color: "#94a3b8", lineHeight: 1.6 }}>
+          Search any GitHub username to generate their 2026 Wrapped card with
+          dynamic <code style={{ color: "#00f0ff" }}>1200×630</code> OpenGraph
+          previews for X, LinkedIn, and WhatsApp.
         </p>
+
+        <UsernameSearchForm />
+
         <div
           style={{
             display: "flex",
@@ -73,6 +83,8 @@ export default async function HomePage() {
           </Link>
         </div>
       </section>
+
+      <RecentWrapsGrid wraps={recentWraps} />
     </main>
   );
 }

@@ -1,4 +1,5 @@
 import { auth } from "@/auth";
+import { recordRecentWrap } from "@/lib/recent-wraps";
 import { GitHubFetchError, getWrappedSummary } from "@/lib/wrapped";
 
 function parseYear(url: string): number {
@@ -38,6 +39,13 @@ export async function GET(
 
   try {
     const summary = await getWrappedSummary(username, year, { accessToken });
+    if (!summary.includesPrivateStats) {
+      try {
+        await recordRecentWrap(summary);
+      } catch {
+        // Store errors must never fail the API response.
+      }
+    }
     return Response.json(summary, {
       status: 200,
       headers: accessToken ? { "Cache-Control": "no-store" } : undefined,
