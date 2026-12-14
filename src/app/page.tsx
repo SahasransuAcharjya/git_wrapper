@@ -81,6 +81,22 @@ export default async function HomePage() {
           >
             View Example (@octocat)
           </Link>
+          <Link
+            href="/compare"
+            style={{
+              display: "inline-block",
+              padding: "10px 18px",
+              borderRadius: "999px",
+              border: "1px solid rgba(0, 240, 255, 0.35)",
+              backgroundColor: "rgba(16, 23, 36, 0.9)",
+              color: "#00f0ff",
+              textDecoration: "none",
+              fontWeight: 600,
+              fontSize: "0.9rem",
+            }}
+          >
+            Compare Devs
+          </Link>
         </div>
       </section>
 
