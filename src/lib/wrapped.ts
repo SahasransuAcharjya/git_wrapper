@@ -60,6 +60,11 @@ export interface WrappedSummary {
     weekdayTotals: Record<string, number>;
   };
   persona: string;
+  includesPrivateStats: boolean;
+}
+
+export interface GetWrappedOptions {
+  accessToken?: string | null;
 }
 
 export class GitHubFetchError extends Error {
@@ -208,15 +213,23 @@ async function githubFetch(
   );
 }
 
+function buildCacheOptions(useNoStore: boolean): {
+  cache?: RequestCache;
+  next?: { revalidate?: number };
+} {
+  return useNoStore ? { cache: "no-store" } : { next: { revalidate: 3600 } };
+}
+
 async function fetchUserProfile(
   username: string,
-  token?: string | null
+  token?: string | null,
+  useNoStore = false
 ): Promise<RawProfile> {
   const response = await githubFetch(
     `${REST_API_URL}/users/${encodeURIComponent(username)}`,
     {
       headers: buildHeaders(token),
-      next: { revalidate: 3600 },
+      ...buildCacheOptions(useNoStore),
     },
     username
   );
@@ -225,7 +238,8 @@ async function fetchUserProfile(
 
 async function fetchPublicRepos(
   username: string,
-  token?: string | null
+  token?: string | null,
+  useNoStore = false
 ): Promise<RawRepo[]> {
   const repos: RawRepo[] = [];
   let page = 1;
@@ -236,7 +250,7 @@ async function fetchPublicRepos(
       url,
       {
         headers: buildHeaders(token),
-        next: { revalidate: 3600 },
+        ...buildCacheOptions(useNoStore),
       },
       username
     );
@@ -267,7 +281,8 @@ async function fetchPublicRepos(
 async function fetchContributions(
   username: string,
   year: number,
-  token?: string | null
+  token?: string | null,
+  useNoStore = false
 ): Promise<RawContributionsCollection | null> {
   if (!token) {
     return null;
@@ -289,7 +304,7 @@ async function fetchContributions(
           to: `${year}-12-31T23:59:59Z`,
         },
       }),
-      next: { revalidate: 3600 },
+      ...buildCacheOptions(useNoStore),
     },
     username
   );
@@ -538,18 +553,22 @@ function assignPersona(
 
 export async function getWrappedSummary(
   username: string,
-  year = 2026
+  year = 2026,
+  options?: GetWrappedOptions
 ): Promise<WrappedSummary> {
   const cleanedUsername = username.trim();
   if (!cleanedUsername) {
     throw new GitHubFetchError("GitHub username must be non-empty.", 400);
   }
 
-  const token = process.env.GITHUB_TOKEN?.trim() || null;
+  const userToken = options?.accessToken?.trim() || null;
+  const token = userToken || process.env.GITHUB_TOKEN?.trim() || null;
+  const useNoStore = Boolean(userToken);
+
   const [profile, repos, contribData] = await Promise.all([
-    fetchUserProfile(cleanedUsername, token),
-    fetchPublicRepos(cleanedUsername, token),
-    fetchContributions(cleanedUsername, year, token),
+    fetchUserProfile(cleanedUsername, token, useNoStore),
+    fetchPublicRepos(cleanedUsername, token, useNoStore),
+    fetchContributions(cleanedUsername, year, token, useNoStore),
   ]);
 
   const repoStats = analyzeRepos(repos, year);
@@ -577,5 +596,6 @@ export async function getWrappedSummary(
     repos: repoStats,
     contributions: contribStats,
     persona,
+    includesPrivateStats: Boolean(userToken),
   };
 }

@@ -1,6 +1,7 @@
 import Link from "next/link";
+import { GitHubSignInButton } from "@/components/GitHubSignInButton";
 
-export default function HomePage() {
+export default async function HomePage() {
   return (
     <main
       style={{
@@ -45,21 +46,32 @@ export default function HomePage() {
           <code style={{ color: "#00f0ff" }}>1200×630</code> OpenGraph previews
           for X, LinkedIn, and WhatsApp.
         </p>
-        <Link
-          href="/octocat"
+        <div
           style={{
-            display: "inline-block",
-            padding: "10px 18px",
-            borderRadius: "999px",
-            border: "1px solid #00f0ff",
-            backgroundColor: "rgba(0, 240, 255, 0.14)",
-            color: "#00f0ff",
-            textDecoration: "none",
-            fontWeight: 600,
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: "12px",
           }}
         >
-          View Example (@octocat)
-        </Link>
+          <GitHubSignInButton redirectTo="/" />
+          <Link
+            href="/octocat"
+            style={{
+              display: "inline-block",
+              padding: "10px 18px",
+              borderRadius: "999px",
+              border: "1px solid rgba(0, 240, 255, 0.35)",
+              backgroundColor: "rgba(16, 23, 36, 0.9)",
+              color: "#f1f5f9",
+              textDecoration: "none",
+              fontWeight: 600,
+              fontSize: "0.9rem",
+            }}
+          >
+            View Example (@octocat)
+          </Link>
+        </div>
       </section>
     </main>
   );
