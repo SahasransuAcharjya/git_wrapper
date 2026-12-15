@@ -1,5 +1,9 @@
 import { ArrayBufferTarget, Muxer } from "mp4-muxer";
 import {
+  BEAT_SAMPLE_RATE,
+  renderAttitudeAudioBuffer,
+} from "@/lib/attitude-beat";
+import {
   loadAvatarImage,
   renderWrappedFrame,
   VIDEO_HEIGHT,
@@ -10,7 +14,9 @@ import {
 export const EXPORT_FPS = 30;
 export const EXPORT_TOTAL_FRAMES = 225; // 7.5 seconds at 30fps
 export const EXPORT_BITRATE = 6_000_000; // 6 Mbps
+export const EXPORT_AUDIO_BITRATE = 192_000; // 192 kbps AAC
 const KEYFRAME_INTERVAL = 30;
+const AUDIO_CHUNK_FRAMES = 4096;
 
 const AVC_CODEC_CANDIDATES = [
   "avc1.64002a", // High Profile Level 4.2 (1080p+ @ 30/60fps)
@@ -20,6 +26,8 @@ const AVC_CODEC_CANDIDATES = [
   "avc1.4d0028", // Main Profile Level 4.0
   "avc1.42001f", // Baseline Profile Level 3.1
 ];
+
+const AAC_CODEC_CANDIDATES = ["mp4a.40.2", "aac"];
 
 function yieldToMainThread(): Promise<void> {
   return new Promise((resolve) => {
@@ -57,6 +65,140 @@ async function resolveSupportedAvcConfig(): Promise<VideoEncoderConfig | null> {
   return null;
 }
 
+async function resolveSupportedAacConfig(
+  sampleRate = BEAT_SAMPLE_RATE,
+  numberOfChannels = 2
+): Promise<AudioEncoderConfig | null> {
+  if (
+    typeof AudioEncoder === "undefined" ||
+    typeof AudioData === "undefined"
+  ) {
+    return null;
+  }
+
+  for (const codec of AAC_CODEC_CANDIDATES) {
+    for (const bitrate of [EXPORT_AUDIO_BITRATE, 128_000]) {
+      const candidate: AudioEncoderConfig = {
+        codec,
+        sampleRate,
+        numberOfChannels,
+        bitrate,
+      };
+      try {
+        const support = await AudioEncoder.isConfigSupported(candidate);
+        if (support.supported) {
+          return support.config ?? candidate;
+        }
+      } catch {
+        // Try next AAC candidate/bitrate.
+      }
+    }
+  }
+
+  return null;
+}
+
+interface EncodedAudioPacket {
+  chunk: EncodedAudioChunk;
+  meta?: EncodedAudioChunkMetadata;
+}
+
+interface PreparedAudioTrack {
+  sampleRate: number;
+  numberOfChannels: number;
+  packets: EncodedAudioPacket[];
+}
+
+async function prepareEncodedAudioTrack(): Promise<PreparedAudioTrack | null> {
+  if (
+    typeof AudioEncoder === "undefined" ||
+    typeof AudioData === "undefined"
+  ) {
+    return null;
+  }
+
+  try {
+    const audioBuffer = await renderAttitudeAudioBuffer();
+    const audioConfig = await resolveSupportedAacConfig(
+      audioBuffer.sampleRate,
+      audioBuffer.numberOfChannels
+    );
+    if (!audioConfig) {
+      return null;
+    }
+
+    const packets: EncodedAudioPacket[] = [];
+    let audioFailure: Error | null = null;
+    const audioEncoder = new AudioEncoder({
+      output: (chunk, meta) => {
+        packets.push({ chunk, meta });
+      },
+      error: (err) => {
+        audioFailure =
+          err instanceof Error ? err : new Error("AudioEncoder failed.");
+      },
+    });
+
+    audioEncoder.configure(audioConfig);
+
+    const numChannels = audioBuffer.numberOfChannels;
+    const totalFrames = audioBuffer.length;
+    const sampleRate = audioBuffer.sampleRate;
+
+    try {
+      for (let offset = 0; offset < totalFrames; offset += AUDIO_CHUNK_FRAMES) {
+        if (audioFailure) {
+          return null;
+        }
+
+        const frameCount = Math.min(AUDIO_CHUNK_FRAMES, totalFrames - offset);
+        const planar = new Float32Array(
+          new ArrayBuffer(frameCount * numChannels * 4)
+        );
+        for (let ch = 0; ch < numChannels; ch += 1) {
+          const channelSlice = audioBuffer
+            .getChannelData(ch)
+            .subarray(offset, offset + frameCount);
+          planar.set(channelSlice, ch * frameCount);
+        }
+
+        const timestampUs = Math.round((offset / sampleRate) * 1_000_000);
+        const audioData = new AudioData({
+          format: "f32-planar",
+          sampleRate,
+          numberOfChannels: numChannels,
+          numberOfFrames: frameCount,
+          timestamp: timestampUs,
+          data: planar,
+        });
+
+        try {
+          audioEncoder.encode(audioData);
+        } finally {
+          audioData.close();
+        }
+      }
+
+      await audioEncoder.flush();
+      if (audioFailure || packets.length === 0) {
+        return null;
+      }
+
+      return {
+        sampleRate,
+        numberOfChannels: numChannels,
+        packets,
+      };
+    } finally {
+      if (audioEncoder.state !== "closed") {
+        audioEncoder.close();
+      }
+    }
+  } catch {
+    return null;
+  }
+}
+
 async function encodeWithWebCodecs(
   canvas: HTMLCanvasElement,
   stats: WrappedStats,
@@ -64,6 +206,8 @@ async function encodeWithWebCodecs(
   config: VideoEncoderConfig,
   onProgress: (pct: number) => void
 ): Promise<Blob> {
+  const audioTrack = await prepareEncodedAudioTrack();
+
   const target = new ArrayBufferTarget();
   const muxer = new Muxer({
     target,
@@ -73,6 +217,15 @@ async function encodeWithWebCodecs(
       height: VIDEO_HEIGHT,
       frameRate: EXPORT_FPS,
     },
+    ...(audioTrack
+      ? {
+          audio: {
+            codec: "aac",
+            numberOfChannels: audioTrack.numberOfChannels,
+            sampleRate: audioTrack.sampleRate,
+          },
+        }
+      : {}),
     fastStart: "in-memory",
   });
 
@@ -122,8 +275,8 @@ async function encodeWithWebCodecs(
       }
 
       const pct = Math.min(
-        99,
-        Math.round(((frameIndex + 1) / EXPORT_TOTAL_FRAMES) * 95)
+        92,
+        Math.round(((frameIndex + 1) / EXPORT_TOTAL_FRAMES) * 92)
       );
       onProgress(pct);
 
@@ -135,6 +288,13 @@ async function encodeWithWebCodecs(
     await encoder.flush();
     if (encoderFailure) {
       throw encoderFailure;
+    }
+
+    if (audioTrack) {
+      onProgress(95);
+      for (const packet of audioTrack.packets) {
+        muxer.addAudioChunk(packet.chunk, packet.meta);
+      }
     }
 
     muxer.finalize();
