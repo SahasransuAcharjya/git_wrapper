@@ -6,6 +6,12 @@ import {
   triggerWrappedVideoDownload,
 } from "@/lib/export-mp4";
 import {
+  playLockChime,
+  TIMELINE_SFX_CUES,
+  triggerSfxCue,
+  unlockAudio,
+} from "@/lib/synth-sfx";
+import {
   loadAvatarImage,
   renderWrappedFrame,
   VIDEO_DURATION_MS,
@@ -38,8 +44,11 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
   const startTimeRef = useRef<number>(0);
   const offsetMsRef = useRef<number>(0);
   const lastUiSyncRef = useRef<number>(0);
+  const firedCuesRef = useRef<Set<string>>(new Set());
+  const soundEnabledRef = useRef<boolean>(false);
 
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
+  const [soundEnabled, setSoundEnabled] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -69,6 +78,15 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
       offsetMsRef.current = clampedStart;
       startTimeRef.current = performance.now();
       lastUiSyncRef.current = 0;
+
+      // Mark cues strictly prior to clampedStart as already passed so phase jumps/replays stay accurate.
+      const initialFired = new Set<string>();
+      for (const cue of TIMELINE_SFX_CUES) {
+        if (cue.atMs < clampedStart) {
+          initialFired.add(cue.id);
+        }
+      }
+      firedCuesRef.current = initialFired;
       setCurrentTimeMs(clampedStart);
 
       const step = (now: number) => {
@@ -77,6 +95,21 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
           offsetMsRef.current + (now - startTimeRef.current)
         );
         drawAtTimestamp(elapsed);
+
+        if (soundEnabledRef.current) {
+          for (const cue of TIMELINE_SFX_CUES) {
+            if (
+              elapsed >= cue.atMs &&
+              !firedCuesRef.current.has(cue.id) &&
+              elapsed - cue.atMs < 180
+            ) {
+              firedCuesRef.current.add(cue.id);
+              triggerSfxCue(cue.type);
+            } else if (elapsed - cue.atMs >= 180) {
+              firedCuesRef.current.add(cue.id);
+            }
+          }
+        }
 
         if (now - lastUiSyncRef.current >= 32 || elapsed >= VIDEO_DURATION_MS) {
           lastUiSyncRef.current = now;
@@ -126,6 +159,21 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
       ) ?? EDIT_PHASES[EDIT_PHASES.length - 1]
     );
   }, [currentTimeMs]);
+
+  async function handleToggleSound() {
+    if (soundEnabled) {
+      soundEnabledRef.current = false;
+      setSoundEnabled(false);
+      return;
+    }
+
+    const ready = await unlockAudio();
+    soundEnabledRef.current = ready;
+    setSoundEnabled(ready);
+    if (ready) {
+      playLockChime();
+    }
+  }
 
   async function handleDownloadMp4() {
     if (isExporting) return;
@@ -185,7 +233,7 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
           }}
         />
 
-        {/* Top subtle live phase pill */}
+        {/* Top subtle live phase pill & Sound ON/OFF toggle */}
         <div
           style={{
             position: "absolute",
@@ -195,39 +243,72 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
+            gap: "8px",
             pointerEvents: "none",
           }}
         >
-          <span
+          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+            <span
+              style={{
+                padding: "4px 10px",
+                borderRadius: "999px",
+                backgroundColor: "rgba(5, 7, 10, 0.72)",
+                border: "1px solid rgba(0, 240, 255, 0.3)",
+                color: "#00f0ff",
+                fontSize: "0.7rem",
+                fontWeight: 700,
+                letterSpacing: "0.1em",
+                textTransform: "uppercase",
+                backdropFilter: "blur(6px)",
+              }}
+            >
+              {activePhase.label}
+            </span>
+            <span
+              style={{
+                padding: "4px 9px",
+                borderRadius: "999px",
+                backgroundColor: "rgba(5, 7, 10, 0.72)",
+                color: "#94a3b8",
+                fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                fontSize: "0.7rem",
+                fontWeight: 600,
+                backdropFilter: "blur(6px)",
+              }}
+            >
+              {(currentTimeMs / 1000).toFixed(1)}s / 7.5s
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleToggleSound}
+            aria-pressed={soundEnabled}
+            aria-label={soundEnabled ? "Mute edit sound effects" : "Enable edit sound effects"}
             style={{
-              padding: "4px 10px",
+              pointerEvents: "auto",
+              padding: "5px 11px",
               borderRadius: "999px",
-              backgroundColor: "rgba(5, 7, 10, 0.72)",
-              border: "1px solid rgba(0, 240, 255, 0.3)",
-              color: "#00f0ff",
+              border: soundEnabled
+                ? "1px solid #00f0ff"
+                : "1px solid rgba(148, 163, 184, 0.35)",
+              backgroundColor: soundEnabled
+                ? "rgba(0, 240, 255, 0.18)"
+                : "rgba(5, 7, 10, 0.78)",
+              color: soundEnabled ? "#00f0ff" : "#cbd5e1",
               fontSize: "0.7rem",
               fontWeight: 700,
-              letterSpacing: "0.1em",
+              letterSpacing: "0.06em",
               textTransform: "uppercase",
+              cursor: "pointer",
               backdropFilter: "blur(6px)",
+              boxShadow: soundEnabled
+                ? "0 0 12px rgba(0, 240, 255, 0.28)"
+                : undefined,
             }}
           >
-            {activePhase.label}
-          </span>
-          <span
-            style={{
-              padding: "4px 9px",
-              borderRadius: "999px",
-              backgroundColor: "rgba(5, 7, 10, 0.72)",
-              color: "#94a3b8",
-              fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-              fontSize: "0.7rem",
-              fontWeight: 600,
-              backdropFilter: "blur(6px)",
-            }}
-          >
-            {(currentTimeMs / 1000).toFixed(1)}s / 7.5s
-          </span>
+            {soundEnabled ? "Sound ON" : "Sound OFF"}
+          </button>
         </div>
 
         {/* Bottom Sleek Overlay Controls */}
