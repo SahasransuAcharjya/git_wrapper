@@ -1,7 +1,9 @@
 import { ArrayBufferTarget, Muxer } from "mp4-muxer";
 import {
   BEAT_SAMPLE_RATE,
+  computeBassIntensity,
   renderAttitudeAudioBuffer,
+  type AudioPreset,
 } from "@/lib/attitude-beat";
 import {
   loadAvatarImage,
@@ -109,8 +111,11 @@ interface PreparedAudioTrack {
   packets: EncodedAudioPacket[];
 }
 
-async function prepareEncodedAudioTrack(): Promise<PreparedAudioTrack | null> {
+async function prepareEncodedAudioTrack(
+  audioPreset: AudioPreset
+): Promise<PreparedAudioTrack | null> {
   if (
+    audioPreset === "muted" ||
     typeof AudioEncoder === "undefined" ||
     typeof AudioData === "undefined"
   ) {
@@ -118,7 +123,7 @@ async function prepareEncodedAudioTrack(): Promise<PreparedAudioTrack | null> {
   }
 
   try {
-    const audioBuffer = await renderAttitudeAudioBuffer();
+    const audioBuffer = await renderAttitudeAudioBuffer(audioPreset);
     const audioConfig = await resolveSupportedAacConfig(
       audioBuffer.sampleRate,
       audioBuffer.numberOfChannels
@@ -204,9 +209,10 @@ async function encodeWithWebCodecs(
   stats: WrappedStats,
   avatarImage: CanvasImageSource | null,
   config: VideoEncoderConfig,
+  audioPreset: AudioPreset,
   onProgress: (pct: number) => void
 ): Promise<Blob> {
-  const audioTrack = await prepareEncodedAudioTrack();
+  const audioTrack = await prepareEncodedAudioTrack(audioPreset);
 
   const target = new ArrayBufferTarget();
   const muxer = new Muxer({
@@ -258,7 +264,10 @@ async function encodeWithWebCodecs(
       }
 
       const tMs = (frameIndex / EXPORT_FPS) * 1000;
-      renderWrappedFrame(canvas, stats, tMs, { avatarImage });
+      renderWrappedFrame(canvas, stats, tMs, {
+        avatarImage,
+        bassIntensity: computeBassIntensity(tMs),
+      });
 
       const timestampUs = Math.round((frameIndex * 1_000_000) / EXPORT_FPS);
       const frame = new VideoFrame(canvas, {
@@ -367,13 +376,19 @@ async function encodeWithMediaRecorder(
   });
 
   const frameIntervalMs = 1000 / EXPORT_FPS;
-  renderWrappedFrame(canvas, stats, 0, { avatarImage });
+  renderWrappedFrame(canvas, stats, 0, {
+    avatarImage,
+    bassIntensity: computeBassIntensity(0),
+  });
   recorder.start();
 
   try {
     for (let frameIndex = 0; frameIndex < EXPORT_TOTAL_FRAMES; frameIndex += 1) {
       const tMs = (frameIndex / EXPORT_FPS) * 1000;
-      renderWrappedFrame(canvas, stats, tMs, { avatarImage });
+      renderWrappedFrame(canvas, stats, tMs, {
+        avatarImage,
+        bassIntensity: computeBassIntensity(tMs),
+      });
       onProgress(
         Math.min(99, Math.round(((frameIndex + 1) / EXPORT_TOTAL_FRAMES) * 95))
       );
@@ -391,19 +406,25 @@ async function encodeWithMediaRecorder(
   return stopped;
 }
 
+export interface ExportMp4Options {
+  audioPreset?: AudioPreset;
+}
+
 /**
  * Render all 225 frames (7.5s @ 30fps, 1080x1920) and encode to an MP4 Blob via WebCodecs + mp4-muxer,
  * falling back cleanly to MediaRecorder WebM when VideoEncoder is unavailable.
  */
 export async function exportWrappedToMp4(
   stats: WrappedStats,
-  onProgress: (pct: number) => void = () => {}
+  onProgress: (pct: number) => void = () => {},
+  options?: ExportMp4Options
 ): Promise<Blob> {
   if (typeof document === "undefined") {
     throw new Error("Video export is only supported in a browser environment.");
   }
 
   onProgress(0);
+  const audioPreset: AudioPreset = options?.audioPreset ?? "phonk";
 
   const canvas = document.createElement("canvas");
   canvas.width = VIDEO_WIDTH;
@@ -413,7 +434,14 @@ export async function exportWrappedToMp4(
   const avcConfig = await resolveSupportedAvcConfig();
 
   if (avcConfig) {
-    return encodeWithWebCodecs(canvas, stats, avatarImage, avcConfig, onProgress);
+    return encodeWithWebCodecs(
+      canvas,
+      stats,
+      avatarImage,
+      avcConfig,
+      audioPreset,
+      onProgress
+    );
   }
 
   return encodeWithMediaRecorder(canvas, stats, avatarImage, onProgress);

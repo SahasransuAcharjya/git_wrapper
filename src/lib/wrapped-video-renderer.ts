@@ -8,6 +8,7 @@ export type WrappedStats = WrappedSummary;
 
 export interface RenderWrappedFrameOptions {
   avatarImage?: CanvasImageSource | null;
+  bassIntensity?: number;
 }
 
 interface Rect {
@@ -468,11 +469,12 @@ function drawFloatingParticles(
 function drawIntroSlam(
   ctx: CanvasRenderingContext2D,
   stats: WrappedStats,
-  tMs: number
+  tMs: number,
+  bassIntensity: number
 ): void {
   const p = clamp(tMs / 900, 0, 1);
   const flash = Math.sin(clamp(tMs / 340, 0, 1) * Math.PI) * 0.85;
-  drawGridBackground(ctx, tMs, flash);
+  drawGridBackground(ctx, tMs, flash + bassIntensity * 0.42);
 
   if (tMs >= 140) {
     const ringP = clamp((tMs - 140) / 560, 0, 1);
@@ -669,7 +671,8 @@ function drawStatCardContent(
 function drawRapidAttitudeFlips(
   ctx: CanvasRenderingContext2D,
   stats: WrappedStats,
-  tMs: number
+  tMs: number,
+  bassIntensity: number
 ): void {
   const tiles = buildFlipCards(stats);
   const rel = clamp(tMs - 900, 0, 3599.999);
@@ -681,7 +684,11 @@ function drawRapidAttitudeFlips(
   const exitP = smoothstep(710, 900, localT);
   const rollP = easeOutCubic(clamp((localT - 90) / 560, 0, 1));
 
-  drawGridBackground(ctx, tMs, (1 - enterP) * 0.45 + exitP * 0.25);
+  drawGridBackground(
+    ctx,
+    tMs,
+    (1 - enterP) * 0.45 + exitP * 0.25 + bassIntensity * 0.45
+  );
 
   const cardW = 860;
   const cardH = 470;
@@ -731,7 +738,7 @@ function drawRapidAttitudeFlips(
     { x: -cardW / 2, y: -cardH / 2, w: cardW, h: cardH },
     displayValue,
     false,
-    streakStrength * 0.4
+    Math.min(1, streakStrength * 0.4 + bassIntensity * 0.55)
   );
 
   ctx.globalAlpha = alpha * 0.85;
@@ -795,6 +802,7 @@ function drawMasterFrameShell(
   stats: WrappedStats,
   alpha: number,
   tMs: number,
+  bassIntensity: number,
   avatarImage?: CanvasImageSource | null
 ): void {
   if (alpha <= 0.01) return;
@@ -810,12 +818,12 @@ function drawMasterFrameShell(
   bg.addColorStop(0, "rgba(13, 19, 32, 0.96)");
   bg.addColorStop(1, "rgba(6, 9, 15, 0.98)");
   ctx.fillStyle = bg;
-  ctx.shadowColor = `rgba(0, 240, 255, ${(0.14 + pulse * 0.08).toFixed(3)})`;
-  ctx.shadowBlur = 46;
+  ctx.shadowColor = `rgba(0, 240, 255, ${(0.14 + pulse * 0.08 + bassIntensity * 0.28).toFixed(3)})`;
+  ctx.shadowBlur = 46 + bassIntensity * 22;
   ctx.fill();
 
-  ctx.lineWidth = 2.5;
-  ctx.strokeStyle = `rgba(0, 240, 255, ${(0.38 + pulse * 0.14).toFixed(3)})`;
+  ctx.lineWidth = 2.5 + bassIntensity * 1.4;
+  ctx.strokeStyle = `rgba(0, 240, 255, ${(0.38 + pulse * 0.14 + bassIntensity * 0.36).toFixed(3)})`;
   ctx.stroke();
 
   // Header: Avatar, @username, Member Since {joinedYear}, Archetype title
@@ -932,6 +940,7 @@ function drawConvergenceAndLockIn(
   ctx: CanvasRenderingContext2D,
   stats: WrappedStats,
   tMs: number,
+  bassIntensity: number,
   options?: RenderWrappedFrameOptions
 ): void {
   const tiles = buildMasterGridTiles(stats);
@@ -943,13 +952,20 @@ function drawConvergenceAndLockIn(
     ? Math.sin(smoothstep(0.65, 1, convP) * Math.PI) * 0.45
     : 0.12 + Math.sin((tMs - 5500) * 0.0035) * 0.08;
 
-  drawGridBackground(ctx, tMs, lockPulse * 0.5);
+  drawGridBackground(ctx, tMs, lockPulse * 0.5 + bassIntensity * 0.42);
 
   const particleAlpha = inConvergence ? smoothstep(0.4, 1, convP) * 0.75 : 1;
   drawFloatingParticles(ctx, tMs, particleAlpha);
 
   const shellAlpha = inConvergence ? easeOutCubic(clamp(convP / 0.55, 0, 1)) : 1;
-  drawMasterFrameShell(ctx, stats, shellAlpha, tMs, options?.avatarImage);
+  drawMasterFrameShell(
+    ctx,
+    stats,
+    shellAlpha,
+    tMs,
+    bassIntensity,
+    options?.avatarImage
+  );
 
   // Snap-lock all 6 tiles into the 3x2 Master Card grid
   const startW = 600;
@@ -985,7 +1001,7 @@ function drawConvergenceAndLockIn(
       currentRect,
       tiles[i].displayValue,
       true,
-      cardSnapFlash
+      Math.min(1, cardSnapFlash + bassIntensity * 0.45)
     );
     ctx.restore();
   }
@@ -1020,18 +1036,19 @@ export function drawWrappedFrame(
   options?: RenderWrappedFrameOptions
 ): void {
   const clampedT = clamp(tMs, 0, VIDEO_DURATION_MS);
+  const bassIntensity = clamp(options?.bassIntensity ?? 0, 0, 1);
 
   if (clampedT < 900) {
-    drawIntroSlam(ctx, stats, clampedT);
+    drawIntroSlam(ctx, stats, clampedT, bassIntensity);
     return;
   }
 
   if (clampedT < 4500) {
-    drawRapidAttitudeFlips(ctx, stats, clampedT);
+    drawRapidAttitudeFlips(ctx, stats, clampedT, bassIntensity);
     return;
   }
 
-  drawConvergenceAndLockIn(ctx, stats, clampedT, options);
+  drawConvergenceAndLockIn(ctx, stats, clampedT, bassIntensity, options);
 }
 
 /**

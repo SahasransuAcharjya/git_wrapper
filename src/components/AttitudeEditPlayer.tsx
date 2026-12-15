@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  computeBassIntensity,
   createAttitudeBeatController,
   type AttitudeBeatController,
+  type AudioPreset,
 } from "@/lib/attitude-beat";
 import {
   exportWrappedToMp4,
@@ -37,6 +39,15 @@ const EDIT_PHASES: EditPhase[] = [
   { id: "lockin", label: "Lock-In", startMs: 5500, endMs: VIDEO_DURATION_MS },
 ];
 
+const AUDIO_PRESET_OPTIONS: ReadonlyArray<{
+  id: AudioPreset;
+  label: string;
+}> = [
+  { id: "phonk", label: "Phonk Drop" },
+  { id: "cyber", label: "Cyber Synth" },
+  { id: "muted", label: "Muted" },
+];
+
 export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const avatarRef = useRef<HTMLImageElement | null>(null);
@@ -47,7 +58,7 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
   const beatControllerRef = useRef<AttitudeBeatController | null>(null);
 
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
-  const [soundEnabled, setSoundEnabled] = useState(false);
+  const [audioPreset, setAudioPreset] = useState<AudioPreset>("muted");
   const [isExporting, setIsExporting] = useState(false);
   const [isExportingPng, setIsExportingPng] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
@@ -73,6 +84,7 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
       if (!canvas) return;
       renderWrappedFrame(canvas, stats, tMs, {
         avatarImage: avatarRef.current,
+        bassIntensity: computeBassIntensity(tMs),
       });
     },
     [stats]
@@ -145,11 +157,11 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
     );
   }, [currentTimeMs]);
 
-  async function handleToggleSound() {
+  async function handleSelectAudioPreset(nextPreset: AudioPreset) {
     const controller = getBeatController();
-    if (soundEnabled) {
-      await controller.setEnabled(false);
-      setSoundEnabled(false);
+    if (nextPreset === "muted") {
+      await controller.setPreset("muted");
+      setAudioPreset("muted");
       return;
     }
 
@@ -163,10 +175,10 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
 
     const shouldRestartFromZero = liveElapsed >= VIDEO_DURATION_MS - 120;
     const targetOffset = shouldRestartFromZero ? 0 : liveElapsed;
-    const ready = await controller.setEnabled(true, targetOffset);
-    setSoundEnabled(ready);
+    const active = await controller.setPreset(nextPreset, targetOffset);
+    setAudioPreset(active);
 
-    if (ready && shouldRestartFromZero) {
+    if (active !== "muted" && shouldRestartFromZero) {
       startPlaybackFrom(0);
     }
   }
@@ -178,9 +190,13 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
     setExportError(null);
 
     try {
-      const blob = await exportWrappedToMp4(stats, (pct) => {
-        setExportProgress(pct);
-      });
+      const blob = await exportWrappedToMp4(
+        stats,
+        (pct) => {
+          setExportProgress(pct);
+        },
+        { audioPreset }
+      );
       triggerWrappedVideoDownload(blob, stats.profile.username, stats.year);
     } catch (err) {
       setExportError(
@@ -274,21 +290,79 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
           }}
         />
 
-        {/* Top subtle live phase pill & Sound ON/OFF toggle */}
+        {/* Top Audio Preset Pill Toggle Bar & Phase Status */}
         <div
           style={{
             position: "absolute",
-            top: "14px",
-            left: "14px",
-            right: "14px",
+            top: "12px",
+            left: "12px",
+            right: "12px",
             display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
+            flexDirection: "column",
             gap: "8px",
             pointerEvents: "none",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+          <div
+            role="radiogroup"
+            aria-label="Audio soundtrack preset"
+            style={{
+              pointerEvents: "auto",
+              alignSelf: "center",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "3px",
+              padding: "3px",
+              borderRadius: "999px",
+              backgroundColor: "rgba(5, 7, 10, 0.82)",
+              border: "1px solid rgba(0, 240, 255, 0.34)",
+              backdropFilter: "blur(8px)",
+              boxShadow: "0 4px 18px rgba(0, 0, 0, 0.45)",
+            }}
+          >
+            {AUDIO_PRESET_OPTIONS.map((option) => {
+              const selected = audioPreset === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => handleSelectAudioPreset(option.id)}
+                  style={{
+                    padding: "5px 10px",
+                    borderRadius: "999px",
+                    border: selected
+                      ? "1px solid rgba(0, 240, 255, 0.7)"
+                      : "1px solid transparent",
+                    backgroundColor: selected
+                      ? "rgba(0, 240, 255, 0.2)"
+                      : "transparent",
+                    color: selected ? "#00f0ff" : "#94a3b8",
+                    fontSize: "0.66rem",
+                    fontWeight: 700,
+                    letterSpacing: "0.04em",
+                    cursor: "pointer",
+                    whiteSpace: "nowrap",
+                    boxShadow: selected
+                      ? "0 0 12px rgba(0, 240, 255, 0.25)"
+                      : undefined,
+                  }}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: "8px",
+            }}
+          >
             <span
               style={{
                 padding: "4px 10px",
@@ -296,7 +370,7 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
                 backgroundColor: "rgba(5, 7, 10, 0.72)",
                 border: "1px solid rgba(0, 240, 255, 0.3)",
                 color: "#00f0ff",
-                fontSize: "0.7rem",
+                fontSize: "0.68rem",
                 fontWeight: 700,
                 letterSpacing: "0.1em",
                 textTransform: "uppercase",
@@ -312,7 +386,7 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
                 backgroundColor: "rgba(5, 7, 10, 0.72)",
                 color: "#94a3b8",
                 fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-                fontSize: "0.7rem",
+                fontSize: "0.68rem",
                 fontWeight: 600,
                 backdropFilter: "blur(6px)",
               }}
@@ -320,36 +394,6 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
               {(currentTimeMs / 1000).toFixed(1)}s / 7.5s
             </span>
           </div>
-
-          <button
-            type="button"
-            onClick={handleToggleSound}
-            aria-pressed={soundEnabled}
-            aria-label={soundEnabled ? "Mute edit sound effects" : "Enable edit sound effects"}
-            style={{
-              pointerEvents: "auto",
-              padding: "5px 11px",
-              borderRadius: "999px",
-              border: soundEnabled
-                ? "1px solid #00f0ff"
-                : "1px solid rgba(148, 163, 184, 0.35)",
-              backgroundColor: soundEnabled
-                ? "rgba(0, 240, 255, 0.18)"
-                : "rgba(5, 7, 10, 0.78)",
-              color: soundEnabled ? "#00f0ff" : "#cbd5e1",
-              fontSize: "0.7rem",
-              fontWeight: 700,
-              letterSpacing: "0.06em",
-              textTransform: "uppercase",
-              cursor: "pointer",
-              backdropFilter: "blur(6px)",
-              boxShadow: soundEnabled
-                ? "0 0 12px rgba(0, 240, 255, 0.28)"
-                : undefined,
-            }}
-          >
-            {soundEnabled ? "Sound ON" : "Sound OFF"}
-          </button>
         </div>
 
         {/* Bottom Sleek Overlay Controls */}
