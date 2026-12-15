@@ -15,6 +15,8 @@ import {
   loadAvatarImage,
   renderWrappedFrame,
   VIDEO_DURATION_MS,
+  VIDEO_HEIGHT,
+  VIDEO_WIDTH,
   type WrappedStats,
 } from "@/lib/wrapped-video-renderer";
 
@@ -50,6 +52,7 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [isExportingPng, setIsExportingPng] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
   const [exportError, setExportError] = useState<string | null>(null);
 
@@ -194,6 +197,51 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
       );
     } finally {
       setIsExporting(false);
+    }
+  }
+
+  async function handleDownloadPng() {
+    if (isExportingPng || typeof document === "undefined") return;
+    setIsExportingPng(true);
+    setExportError(null);
+
+    try {
+      const avatarImage =
+        avatarRef.current ?? (await loadAvatarImage(stats.profile.avatarUrl));
+      const offscreen = document.createElement("canvas");
+      offscreen.width = VIDEO_WIDTH;
+      offscreen.height = VIDEO_HEIGHT;
+      renderWrappedFrame(offscreen, stats, VIDEO_DURATION_MS, { avatarImage });
+
+      const pngBlob = await new Promise<Blob | null>((resolve) =>
+        offscreen.toBlob((blob) => resolve(blob), "image/png")
+      );
+      if (!pngBlob) {
+        throw new Error("Unable to generate PNG card in this browser.");
+      }
+
+      const safeUser =
+        stats.profile.username
+          .trim()
+          .replace(/^@+/, "")
+          .replace(/[^a-zA-Z0-9_-]/g, "-") || "github-user";
+      const url = URL.createObjectURL(pngBlob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `${safeUser}-wrapped-${stats.year}.png`;
+      anchor.style.display = "none";
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (err) {
+      setExportError(
+        err instanceof Error
+          ? err.message
+          : "Unable to export PNG card in this browser."
+      );
+    } finally {
+      setIsExportingPng(false);
     }
   }
 
@@ -378,7 +426,7 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
             })}
           </div>
 
-          {/* Action Buttons */}
+          {/* Overlay Playback Controls */}
           <div
             style={{
               display: "flex",
@@ -391,13 +439,14 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
               type="button"
               onClick={() => startPlaybackFrom(0)}
               style={{
-                padding: "11px 14px",
+                flex: "1 1 110px",
+                padding: "10px 12px",
                 borderRadius: "12px",
                 border: "1px solid rgba(0, 240, 255, 0.35)",
                 backgroundColor: "rgba(12, 18, 29, 0.9)",
                 color: "#f8fafc",
                 fontWeight: 700,
-                fontSize: "0.82rem",
+                fontSize: "0.8rem",
                 cursor: "pointer",
                 whiteSpace: "nowrap",
               }}
@@ -407,47 +456,99 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
 
             <button
               type="button"
-              onClick={handleDownloadMp4}
-              disabled={isExporting}
+              onClick={() => startPlaybackFrom(5500)}
               style={{
-                position: "relative",
-                flex: "1 1 180px",
-                overflow: "hidden",
-                padding: "11px 14px",
+                flex: "1.4 1 150px",
+                padding: "10px 12px",
                 borderRadius: "12px",
-                border: "1px solid #00f0ff",
-                backgroundColor: isExporting
-                  ? "rgba(8, 15, 26, 0.95)"
-                  : "rgba(0, 240, 255, 0.2)",
+                border: "1px solid rgba(0, 240, 255, 0.55)",
+                backgroundColor: "rgba(0, 240, 255, 0.14)",
                 color: "#00f0ff",
-                fontWeight: 800,
-                fontSize: "0.84rem",
-                cursor: isExporting ? "wait" : "pointer",
-                boxShadow: "0 0 22px rgba(0, 240, 255, 0.28)",
+                fontWeight: 700,
+                fontSize: "0.8rem",
+                cursor: "pointer",
+                whiteSpace: "nowrap",
               }}
             >
-              {isExporting ? (
-                <span
-                  aria-hidden="true"
-                  style={{
-                    position: "absolute",
-                    left: 0,
-                    top: 0,
-                    bottom: 0,
-                    width: `${exportProgress}%`,
-                    backgroundColor: "rgba(0, 240, 255, 0.22)",
-                    transition: "width 120ms linear",
-                  }}
-                />
-              ) : null}
-              <span style={{ position: "relative", zIndex: 1 }}>
-                {isExporting
-                  ? `Encoding MP4... ${exportProgress}%`
-                  : "Download MP4 (Reels / Status)"}
-              </span>
+              Jump to Master Card
             </button>
           </div>
         </div>
+      </div>
+
+      {/* Primary Download Actions below 9:16 Player */}
+      <div
+        style={{
+          width: "100%",
+          maxWidth: "min(100%, max(420px, calc(78vh * 9 / 16)))",
+          display: "flex",
+          flexWrap: "wrap",
+          gap: "10px",
+        }}
+      >
+        <button
+          type="button"
+          onClick={handleDownloadMp4}
+          disabled={isExporting}
+          style={{
+            position: "relative",
+            flex: "1 1 190px",
+            minHeight: "46px",
+            overflow: "hidden",
+            padding: "12px 16px",
+            borderRadius: "14px",
+            border: "1px solid #00f0ff",
+            backgroundColor: isExporting
+              ? "rgba(8, 15, 26, 0.95)"
+              : "rgba(0, 240, 255, 0.2)",
+            color: "#00f0ff",
+            fontWeight: 800,
+            fontSize: "0.88rem",
+            cursor: isExporting ? "wait" : "pointer",
+            boxShadow: "0 0 22px rgba(0, 240, 255, 0.25)",
+          }}
+        >
+          {isExporting ? (
+            <span
+              aria-hidden="true"
+              style={{
+                position: "absolute",
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: `${exportProgress}%`,
+                backgroundColor: "rgba(0, 240, 255, 0.22)",
+                transition: "width 120ms linear",
+              }}
+            />
+          ) : null}
+          <span style={{ position: "relative", zIndex: 1 }}>
+            {isExporting
+              ? `Encoding MP4... ${exportProgress}%`
+              : "Download Video (MP4)"}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleDownloadPng}
+          disabled={isExportingPng}
+          style={{
+            flex: "1 1 170px",
+            minHeight: "46px",
+            padding: "12px 16px",
+            borderRadius: "14px",
+            border: "1px solid rgba(0, 240, 255, 0.45)",
+            backgroundColor: "rgba(12, 18, 29, 0.94)",
+            color: "#f8fafc",
+            fontWeight: 700,
+            fontSize: "0.88rem",
+            cursor: isExportingPng ? "wait" : "pointer",
+            boxShadow: "0 0 16px rgba(0, 240, 255, 0.12)",
+          }}
+        >
+          {isExportingPng ? "Exporting PNG..." : "Download Card (PNG)"}
+        </button>
       </div>
 
       {exportError ? (
