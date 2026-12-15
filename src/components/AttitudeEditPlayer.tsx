@@ -2,15 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  createAttitudeBeatController,
+  type AttitudeBeatController,
+} from "@/lib/attitude-beat";
+import {
   exportWrappedToMp4,
   triggerWrappedVideoDownload,
 } from "@/lib/export-mp4";
-import {
-  playLockChime,
-  TIMELINE_SFX_CUES,
-  triggerSfxCue,
-  unlockAudio,
-} from "@/lib/synth-sfx";
 import {
   loadAvatarImage,
   renderWrappedFrame,
@@ -46,8 +44,7 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
   const startTimeRef = useRef<number>(0);
   const offsetMsRef = useRef<number>(0);
   const lastUiSyncRef = useRef<number>(0);
-  const firedCuesRef = useRef<Set<string>>(new Set());
-  const soundEnabledRef = useRef<boolean>(false);
+  const beatControllerRef = useRef<AttitudeBeatController | null>(null);
 
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const [soundEnabled, setSoundEnabled] = useState(false);
@@ -55,6 +52,13 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
   const [isExportingPng, setIsExportingPng] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
   const [exportError, setExportError] = useState<string | null>(null);
+
+  const getBeatController = useCallback(() => {
+    if (!beatControllerRef.current) {
+      beatControllerRef.current = createAttitudeBeatController();
+    }
+    return beatControllerRef.current;
+  }, []);
 
   const stopLoop = useCallback(() => {
     if (rafRef.current !== null) {
@@ -81,16 +85,8 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
       offsetMsRef.current = clampedStart;
       startTimeRef.current = performance.now();
       lastUiSyncRef.current = 0;
-
-      // Mark cues strictly prior to clampedStart as already passed so phase jumps/replays stay accurate.
-      const initialFired = new Set<string>();
-      for (const cue of TIMELINE_SFX_CUES) {
-        if (cue.atMs < clampedStart) {
-          initialFired.add(cue.id);
-        }
-      }
-      firedCuesRef.current = initialFired;
       setCurrentTimeMs(clampedStart);
+      beatControllerRef.current?.syncToOffset(clampedStart);
 
       const step = (now: number) => {
         const elapsed = Math.min(
@@ -98,21 +94,6 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
           offsetMsRef.current + (now - startTimeRef.current)
         );
         drawAtTimestamp(elapsed);
-
-        if (soundEnabledRef.current) {
-          for (const cue of TIMELINE_SFX_CUES) {
-            if (
-              elapsed >= cue.atMs &&
-              !firedCuesRef.current.has(cue.id) &&
-              elapsed - cue.atMs < 180
-            ) {
-              firedCuesRef.current.add(cue.id);
-              triggerSfxCue(cue.type);
-            } else if (elapsed - cue.atMs >= 180) {
-              firedCuesRef.current.add(cue.id);
-            }
-          }
-        }
 
         if (now - lastUiSyncRef.current >= 32 || elapsed >= VIDEO_DURATION_MS) {
           lastUiSyncRef.current = now;
@@ -151,6 +132,7 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
     startPlaybackFrom(0);
     return () => {
       stopLoop();
+      beatControllerRef.current?.stop();
     };
   }, [startPlaybackFrom, stopLoop]);
 
@@ -164,17 +146,28 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
   }, [currentTimeMs]);
 
   async function handleToggleSound() {
+    const controller = getBeatController();
     if (soundEnabled) {
-      soundEnabledRef.current = false;
+      await controller.setEnabled(false);
       setSoundEnabled(false);
       return;
     }
 
-    const ready = await unlockAudio();
-    soundEnabledRef.current = ready;
+    const liveElapsed =
+      rafRef.current !== null
+        ? Math.min(
+            VIDEO_DURATION_MS,
+            offsetMsRef.current + (performance.now() - startTimeRef.current)
+          )
+        : currentTimeMs;
+
+    const shouldRestartFromZero = liveElapsed >= VIDEO_DURATION_MS - 120;
+    const targetOffset = shouldRestartFromZero ? 0 : liveElapsed;
+    const ready = await controller.setEnabled(true, targetOffset);
     setSoundEnabled(ready);
-    if (ready) {
-      playLockChime();
+
+    if (ready && shouldRestartFromZero) {
+      startPlaybackFrom(0);
     }
   }
 
