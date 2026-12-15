@@ -166,7 +166,7 @@ export function AttitudeEditPlayer({ stats }: AttitudeEditPlayerProps) {
           width: "100%",
           aspectRatio: "9 / 16",
           maxHeight: "78vh",
-          maxWidth: "calc(78vh * 9 / 16)",
+          maxWidth: "min(100%, calc(78vh * 9 / 16))",
           borderRadius: "24px",
           overflow: "hidden",
           backgroundColor: "#05070a",

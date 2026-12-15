@@ -23,6 +23,16 @@ export interface RepoSummary {
   pushedInYear: boolean;
 }
 
+export interface ContributionCalendarDay {
+  date: string;
+  contributionCount: number;
+  weekday: number;
+}
+
+export interface ContributionCalendarWeek {
+  contributionDays: ContributionCalendarDay[];
+}
+
 export interface WrappedSummary {
   year: number;
   profile: {
@@ -58,6 +68,7 @@ export interface WrappedSummary {
     bestDay: { date: string; count: number } | null;
     mostProductiveWeekday: string | null;
     weekdayTotals: Record<string, number>;
+    calendarWeeks: ContributionCalendarWeek[];
   };
   persona: string;
   includesPrivateStats: boolean;
@@ -435,10 +446,18 @@ function analyzeContributions(contribData: RawContributionsCollection | null) {
       bestDay: null,
       mostProductiveWeekday: null,
       weekdayTotals,
+      calendarWeeks: [] as ContributionCalendarWeek[],
     };
   }
 
   const weeks = contribData.contributionCalendar?.weeks ?? [];
+  const calendarWeeks: ContributionCalendarWeek[] = weeks.map((week) => ({
+    contributionDays: (week.contributionDays ?? []).map((day) => ({
+      date: day.date ?? "",
+      contributionCount: day.contributionCount ?? 0,
+      weekday: typeof day.weekday === "number" ? day.weekday : 0,
+    })),
+  }));
   const days = weeks
     .flatMap((week) => week.contributionDays ?? [])
     .filter((day) => Boolean(day.date))
@@ -523,6 +542,7 @@ function analyzeContributions(contribData: RawContributionsCollection | null) {
     bestDay,
     mostProductiveWeekday,
     weekdayTotals,
+    calendarWeeks,
   };
 }
 

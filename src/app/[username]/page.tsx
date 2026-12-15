@@ -3,8 +3,11 @@ import { headers } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { auth } from "@/auth";
+import { AttitudeEditPlayer } from "@/components/AttitudeEditPlayer";
+import { ContributionHeatmap } from "@/components/ContributionHeatmap";
 import { GitHubSignInButton } from "@/components/GitHubSignInButton";
 import { RateLimitNotice } from "@/components/RateLimitNotice";
+import { UserShareCompareBar } from "@/components/UserShareCompareBar";
 import {
   GitHubFetchError,
   getWrappedSummary,
@@ -226,10 +229,13 @@ export default async function UserWrappedPage({
     <main
       style={{
         minHeight: "100vh",
+        width: "100%",
+        boxSizing: "border-box",
+        overflowX: "hidden",
         display: "flex",
+        flexDirection: "column",
         alignItems: "center",
-        justifyContent: "center",
-        padding: "24px",
+        padding: "16px 14px 48px",
         backgroundImage:
           "radial-gradient(circle at 18% 15%, rgba(0, 240, 255, 0.12), transparent 42%), radial-gradient(circle at 82% 85%, rgba(0, 140, 255, 0.08), transparent 45%)",
       }}
@@ -237,14 +243,18 @@ export default async function UserWrappedPage({
       <div
         style={{
           width: "100%",
-          maxWidth: "680px",
+          maxWidth: "820px",
+          minWidth: 0,
           display: "flex",
           flexDirection: "column",
-          gap: "16px",
+          alignItems: "center",
+          gap: "22px",
         }}
       >
-        <div
+        {/* Compact Top Navigation & Auth Bar */}
+        <header
           style={{
+            width: "100%",
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
@@ -252,269 +262,168 @@ export default async function UserWrappedPage({
             gap: "12px",
           }}
         >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "12px",
+              flexWrap: "wrap",
+            }}
+          >
+            <Link
+              href="/"
+              style={{
+                color: "#00f0ff",
+                textDecoration: "none",
+                fontWeight: 600,
+                fontSize: "0.88rem",
+                padding: "6px 10px",
+                borderRadius: "10px",
+                border: "1px solid rgba(0, 240, 255, 0.22)",
+                backgroundColor: "rgba(11, 16, 24, 0.85)",
+              }}
+            >
+              ← Home
+            </Link>
+            <span
+              style={{
+                fontSize: "0.82rem",
+                color: "#94a3b8",
+                fontWeight: 600,
+              }}
+            >
+              @{profile.username} · {year} Wrapped
+            </span>
+            {includesPrivateStats ? (
+              <span
+                style={{
+                  padding: "4px 10px",
+                  borderRadius: "999px",
+                  border: "1px solid rgba(0, 240, 255, 0.45)",
+                  backgroundColor: "rgba(0, 240, 255, 0.12)",
+                  color: "#00f0ff",
+                  fontSize: "0.74rem",
+                  fontWeight: 700,
+                }}
+              >
+                Private Stats Included
+              </span>
+            ) : null}
+          </div>
+
           <GitHubSignInButton
             currentUsername={profile.username}
             redirectTo={`/${encodeURIComponent(profile.username)}`}
           />
-          {includesPrivateStats ? (
+        </header>
+
+        {/* Centerpiece: 9:16 Attitude Edit Player */}
+        <section
+          aria-label="Attitude Edit Video Player"
+          style={{
+            width: "100%",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+          }}
+        >
+          <AttitudeEditPlayer stats={summary} />
+        </section>
+
+        {/* Full-Year Contribution Heatmap */}
+        <ContributionHeatmap
+          weeks={contributions.calendarWeeks}
+          year={year}
+          available={contributions.available}
+          totalContributions={contributions.totalContributions}
+          longestStreak={contributions.longestStreak}
+          bestDay={contributions.bestDay}
+        />
+
+        {/* Quick Toggle: Copy Share Link or Compare with Friend */}
+        <UserShareCompareBar
+          username={profile.username}
+          year={year}
+          ogImageHref={ogPreviewHref}
+        />
+
+        {/* Compact Developer Breakdown */}
+        <article
+          style={{
+            width: "100%",
+            boxSizing: "border-box",
+            background:
+              "linear-gradient(160deg, rgba(14, 20, 32, 0.96), rgba(7, 10, 16, 0.98))",
+            border: "1px solid rgba(0, 240, 255, 0.28)",
+            borderRadius: "20px",
+            padding: "20px",
+            display: "flex",
+            flexDirection: "column",
+            gap: "16px",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: "8px",
+            }}
+          >
             <span
               style={{
-                padding: "5px 12px",
+                fontSize: "0.76rem",
+                textTransform: "uppercase",
+                letterSpacing: "0.14em",
+                color: "#94a3b8",
+                fontWeight: 700,
+              }}
+            >
+              Top Languages &amp; Highlights
+            </span>
+            <span
+              style={{
+                padding: "4px 12px",
                 borderRadius: "999px",
+                backgroundColor: "rgba(0, 240, 255, 0.14)",
                 border: "1px solid rgba(0, 240, 255, 0.45)",
-                backgroundColor: "rgba(0, 240, 255, 0.12)",
                 color: "#00f0ff",
                 fontSize: "0.78rem",
                 fontWeight: 700,
               }}
             >
-              Private Contributions Included
+              {persona}
             </span>
-          ) : null}
-        </div>
+          </div>
 
-        <article
-          style={{
-            width: "100%",
-            background:
-              "linear-gradient(160deg, rgba(14, 20, 32, 0.96), rgba(7, 10, 16, 0.98))",
-            border: "1px solid rgba(0, 240, 255, 0.35)",
-            borderRadius: "20px",
-            padding: "32px",
-            boxShadow:
-              "0 0 32px rgba(0, 240, 255, 0.14), 0 18px 48px rgba(0, 0, 0, 0.65)",
-          }}
-        >
-          <header
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "18px",
-              paddingBottom: "24px",
-              borderBottom: "1px solid rgba(0, 240, 255, 0.14)",
-            }}
-          >
-            {profile.avatarUrl ? (
-              <img
-                src={profile.avatarUrl}
-                alt={profile.username}
-                width={72}
-                height={72}
-                style={{
-                  borderRadius: "999px",
-                  border: "2px solid #00f0ff",
-                  boxShadow: "0 0 16px rgba(0, 240, 255, 0.28)",
-                }}
-              />
-            ) : null}
-            <div>
-              <p
-                style={{
-                  margin: "0 0 4px 0",
-                  fontSize: "0.78rem",
-                  fontWeight: 700,
-                  letterSpacing: "0.18em",
-                  textTransform: "uppercase",
-                  color: "#00f0ff",
-                }}
-              >
-                GitHub Wrapped {year}
-              </p>
-              <h1 style={{ margin: 0, fontSize: "2rem" }}>@{profile.username}</h1>
-              <div
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "8px",
-                  marginTop: "10px",
-                  padding: "6px 14px",
-                  borderRadius: "999px",
-                  backgroundColor: "rgba(0, 240, 255, 0.16)",
-                  border: "1px solid #00f0ff",
-                  color: "#00f0ff",
-                  fontSize: "0.85rem",
-                  fontWeight: 600,
-                }}
-              >
-                <span>{year} Developer Archetype:</span>
-                <strong>{persona}</strong>
-              </div>
-            </div>
-          </header>
-
-          <section
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-              gap: "14px",
-              margin: "24px 0",
-            }}
-          >
-            <div
-              style={{
-                backgroundColor: "#101724",
-                border: "1px solid rgba(0, 240, 255, 0.18)",
-                borderRadius: "14px",
-                padding: "18px 20px",
-              }}
-            >
-              <div
-                style={{
-                  fontSize: "0.75rem",
-                  color: "#94a3b8",
-                  textTransform: "uppercase",
-                  letterSpacing: "0.1em",
-                }}
-              >
-                Total Contributions
-              </div>
-              <div
-                style={{
-                  fontSize: "1.75rem",
-                  fontWeight: 800,
-                  color: "#00f0ff",
-                  marginTop: "6px",
-                }}
-              >
-                {contributions.available
-                  ? contributions.totalContributions.toLocaleString("en-US")
-                  : "N/A"}
-              </div>
-            </div>
-
-            <div
-              style={{
-                backgroundColor: "#101724",
-                border: "1px solid rgba(0, 240, 255, 0.18)",
-                borderRadius: "14px",
-                padding: "18px 20px",
-              }}
-            >
-              <div
-                style={{
-                  fontSize: "0.75rem",
-                  color: "#94a3b8",
-                  textTransform: "uppercase",
-                  letterSpacing: "0.1em",
-                }}
-              >
-                Longest Streak
-              </div>
-              <div
-                style={{
-                  fontSize: "1.75rem",
-                  fontWeight: 800,
-                  color: "#00f0ff",
-                  marginTop: "6px",
-                }}
-              >
-                {contributions.available
-                  ? `${contributions.longestStreak} ${contributions.longestStreak === 1 ? "day" : "days"}`
-                  : "N/A"}
-              </div>
-            </div>
-
-            <div
-              style={{
-                backgroundColor: "#101724",
-                border: "1px solid rgba(0, 240, 255, 0.18)",
-                borderRadius: "14px",
-                padding: "18px 20px",
-              }}
-            >
-              <div
-                style={{
-                  fontSize: "0.75rem",
-                  color: "#94a3b8",
-                  textTransform: "uppercase",
-                  letterSpacing: "0.1em",
-                }}
-              >
-                Active Repos
-              </div>
-              <div
-                style={{
-                  fontSize: "1.75rem",
-                  fontWeight: 800,
-                  color: "#00f0ff",
-                  marginTop: "6px",
-                }}
-              >
-                {repos.activeRepoCount.toLocaleString("en-US")}
-              </div>
-            </div>
-
-            <div
-              style={{
-                backgroundColor: "#101724",
-                border: "1px solid rgba(0, 240, 255, 0.18)",
-                borderRadius: "14px",
-                padding: "18px 20px",
-              }}
-            >
-              <div
-                style={{
-                  fontSize: "0.75rem",
-                  color: "#94a3b8",
-                  textTransform: "uppercase",
-                  letterSpacing: "0.1em",
-                }}
-              >
-                Peak Weekday
-              </div>
-              <div
-                style={{
-                  fontSize: "1.75rem",
-                  fontWeight: 800,
-                  color: "#00f0ff",
-                  marginTop: "6px",
-                }}
-              >
-                {contributions.available
-                  ? contributions.mostProductiveWeekday || "None"
-                  : "N/A"}
-              </div>
-            </div>
-          </section>
-
-          <section style={{ marginBottom: "24px" }}>
-            <h2
-              style={{
-                fontSize: "0.78rem",
-                textTransform: "uppercase",
-                letterSpacing: "0.14em",
-                color: "#94a3b8",
-                margin: "0 0 12px 0",
-              }}
-            >
-              Top Languages
-            </h2>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "10px" }}>
-              {repos.topLanguages.length > 0 ? (
-                repos.topLanguages.map((item) => (
-                  <span
-                    key={item.language}
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "8px",
-                      padding: "7px 13px",
-                      borderRadius: "999px",
-                      backgroundColor: "rgba(16, 23, 36, 0.95)",
-                      border: "1px solid rgba(0, 240, 255, 0.26)",
-                      fontSize: "0.86rem",
-                      fontWeight: 600,
-                    }}
-                  >
-                    <span>{item.language}</span>
-                    <span style={{ color: "#00f0ff" }}>{item.count}</span>
-                  </span>
-                ))
-              ) : (
-                <span style={{ color: "#64748b" }}>No language data</span>
-              )}
-            </div>
-          </section>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+            {repos.topLanguages.length > 0 ? (
+              repos.topLanguages.map((item) => (
+                <span
+                  key={item.language}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    padding: "6px 12px",
+                    borderRadius: "999px",
+                    backgroundColor: "rgba(16, 23, 36, 0.95)",
+                    border: "1px solid rgba(0, 240, 255, 0.24)",
+                    fontSize: "0.84rem",
+                    fontWeight: 600,
+                  }}
+                >
+                  <span>{item.language}</span>
+                  <span style={{ color: "#00f0ff" }}>{item.count}</span>
+                </span>
+              ))
+            ) : (
+              <span style={{ color: "#64748b", fontSize: "0.86rem" }}>
+                No language data
+              </span>
+            )}
+          </div>
 
           <footer
             style={{
@@ -523,9 +432,9 @@ export default async function UserWrappedPage({
               alignItems: "center",
               flexWrap: "wrap",
               gap: "12px",
-              paddingTop: "18px",
+              paddingTop: "14px",
               borderTop: "1px solid rgba(0, 240, 255, 0.14)",
-              fontSize: "0.9rem",
+              fontSize: "0.88rem",
               color: "#cbd5e1",
             }}
           >
@@ -535,16 +444,12 @@ export default async function UserWrappedPage({
                 ? `${repos.topRepo.name} (${repos.topRepo.stars.toLocaleString("en-US")} ★)`
                 : "None"}
             </div>
-            <a
-              href={ogPreviewHref}
-              style={{
-                color: "#00f0ff",
-                textDecoration: "none",
-                fontWeight: 600,
-              }}
-            >
-              Open 1200×630 OG Image →
-            </a>
+            <div>
+              <strong>Power Weekday:</strong>{" "}
+              {contributions.available
+                ? contributions.mostProductiveWeekday || "None"
+                : "N/A"}
+            </div>
           </footer>
         </article>
       </div>
