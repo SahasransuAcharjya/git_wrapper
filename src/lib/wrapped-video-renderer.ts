@@ -1,0 +1,831 @@
+import type { WrappedSummary } from "@/lib/wrapped";
+
+export const VIDEO_WIDTH = 1080;
+export const VIDEO_HEIGHT = 1920;
+export const VIDEO_DURATION_MS = 7500;
+
+export type WrappedStats = WrappedSummary;
+
+export interface RenderWrappedFrameOptions {
+  avatarImage?: CanvasImageSource | null;
+}
+
+interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+interface StatTileSpec {
+  id: string;
+  label: string;
+  displayValue: string;
+  numericTarget: number | null;
+  numericSuffix: string;
+  subtitle: string;
+  accent: string;
+}
+
+const CYAN = "#00f0ff";
+const BG_VOID = "#05070a";
+const TEXT_MAIN = "#f8fafc";
+const TEXT_MUTED = "#94a3b8";
+
+const MASTER_FRAME: Rect = {
+  x: 72,
+  y: 150,
+  w: VIDEO_WIDTH - 144, // 936
+  h: VIDEO_HEIGHT - 300, // 1620
+};
+
+// 2x2 grid geometry inside MASTER_FRAME
+const GRID_GAP = 24;
+const GRID_PAD_X = 48;
+const TILE_W = (MASTER_FRAME.w - GRID_PAD_X * 2 - GRID_GAP) / 2; // 408
+const TILE_H = 264;
+const GRID_TOP = MASTER_FRAME.y + 420;
+
+const TILE_TARGETS: Rect[] = [
+  { x: MASTER_FRAME.x + GRID_PAD_X, y: GRID_TOP, w: TILE_W, h: TILE_H },
+  {
+    x: MASTER_FRAME.x + GRID_PAD_X + TILE_W + GRID_GAP,
+    y: GRID_TOP,
+    w: TILE_W,
+    h: TILE_H,
+  },
+  {
+    x: MASTER_FRAME.x + GRID_PAD_X,
+    y: GRID_TOP + TILE_H + GRID_GAP,
+    w: TILE_W,
+    h: TILE_H,
+  },
+  {
+    x: MASTER_FRAME.x + GRID_PAD_X + TILE_W + GRID_GAP,
+    y: GRID_TOP + TILE_H + GRID_GAP,
+    w: TILE_W,
+    h: TILE_H,
+  },
+];
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function lerp(start: number, end: number, t: number): number {
+  return start + (end - start) * t;
+}
+
+function easeOutCubic(x: number): number {
+  const t = clamp(x, 0, 1);
+  return 1 - Math.pow(1 - t, 3);
+}
+
+function easeOutExpo(x: number): number {
+  const t = clamp(x, 0, 1);
+  return t === 1 ? 1 : 1 - Math.pow(2, -10 * t);
+}
+
+function springSnap(x: number): number {
+  const t = clamp(x, 0, 1);
+  if (t === 0 || t === 1) return t;
+  const damping = Math.exp(-7.2 * t) * Math.cos(10.8 * t);
+  const raw = 1 - damping;
+  // Blend to exact 1.0 near end of interval so tiles lock cleanly.
+  return lerp(raw, 1, smoothstep(0.75, 1, t));
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function seededRandom(seed: number): number {
+  const s = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number
+): void {
+  const r = Math.min(radius, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function fitText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string {
+  if (ctx.measureText(text).width <= maxWidth) {
+    return text;
+  }
+  let trimmed = text;
+  while (trimmed.length > 1 && ctx.measureText(`${trimmed}…`).width > maxWidth) {
+    trimmed = trimmed.slice(0, -1);
+  }
+  return `${trimmed}…`;
+}
+
+function buildStatTiles(stats: WrappedStats): StatTileSpec[] {
+  const { contributions, repos, persona } = stats;
+  const contribVal = contributions.available
+    ? contributions.totalContributions.toLocaleString("en-US")
+    : "N/A";
+  const streakNum = contributions.longestStreak;
+  const streakUnit = streakNum === 1 ? "day" : "days";
+  const streakVal = contributions.available ? `${streakNum} ${streakUnit}` : "N/A";
+  const topLang = repos.topLanguages[0]?.language ?? "Polyglot";
+  const topLangCount = repos.topLanguages[0]?.count ?? 0;
+
+  return [
+    {
+      id: "contributions",
+      label: "TOTAL CONTRIBUTIONS",
+      displayValue: contribVal,
+      numericTarget: contributions.available
+        ? contributions.totalContributions
+        : null,
+      numericSuffix: "",
+      subtitle: contributions.available
+        ? `${contributions.activeDays} active days • ${contributions.commits} commits`
+        : "Public repo overview",
+      accent: CYAN,
+    },
+    {
+      id: "streak",
+      label: "LONGEST STREAK",
+      displayValue: streakVal,
+      numericTarget: contributions.available ? streakNum : null,
+      numericSuffix: ` ${streakUnit}`,
+      subtitle: contributions.bestDay
+        ? `Peak: ${contributions.bestDay.count} on ${contributions.bestDay.date}`
+        : "Consecutive active days",
+      accent: "#38bdf8",
+    },
+    {
+      id: "repos",
+      label: "ACTIVE REPOS",
+      displayValue: repos.activeRepoCount.toLocaleString("en-US"),
+      numericTarget: repos.activeRepoCount,
+      numericSuffix: "",
+      subtitle: `of ${repos.totalRepos} owned • ${repos.totalStars.toLocaleString("en-US")} ★`,
+      accent: "#22d3ee",
+    },
+    {
+      id: "language-archetype",
+      label: "TOP LANGUAGE & ARCHETYPE",
+      displayValue: topLang,
+      numericTarget: null,
+      numericSuffix: "",
+      subtitle:
+        topLangCount > 0
+          ? `${topLangCount} repos • ${persona}`
+          : persona,
+      accent: CYAN,
+    },
+  ];
+}
+
+function drawGridBackground(
+  ctx: CanvasRenderingContext2D,
+  tMs: number,
+  pulseIntensity: number
+): void {
+  ctx.fillStyle = BG_VOID;
+  ctx.fillRect(0, 0, VIDEO_WIDTH, VIDEO_HEIGHT);
+
+  // Subtle ambient radial glow
+  const glowRadius = 620 + Math.sin(tMs * 0.004) * 40;
+  const radial = ctx.createRadialGradient(
+    VIDEO_WIDTH / 2,
+    VIDEO_HEIGHT * 0.45,
+    40,
+    VIDEO_WIDTH / 2,
+    VIDEO_HEIGHT * 0.45,
+    glowRadius
+  );
+  radial.addColorStop(
+    0,
+    `rgba(0, 240, 255, ${(0.12 + pulseIntensity * 0.24).toFixed(3)})`
+  );
+  radial.addColorStop(0.55, "rgba(0, 120, 255, 0.05)");
+  radial.addColorStop(1, "rgba(5, 7, 10, 0)");
+  ctx.fillStyle = radial;
+  ctx.fillRect(0, 0, VIDEO_WIDTH, VIDEO_HEIGHT);
+
+  // Perspective / architectural grid
+  const step = 60;
+  const gridAlpha = 0.055 + pulseIntensity * 0.08;
+  ctx.strokeStyle = `rgba(0, 240, 255, ${gridAlpha.toFixed(3)})`;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = 0; x <= VIDEO_WIDTH; x += step) {
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, VIDEO_HEIGHT);
+  }
+  for (let y = 0; y <= VIDEO_HEIGHT; y += step) {
+    ctx.moveTo(0, y);
+    ctx.lineTo(VIDEO_WIDTH, y);
+  }
+  ctx.stroke();
+
+  // Dark edge vignette
+  const vignette = ctx.createRadialGradient(
+    VIDEO_WIDTH / 2,
+    VIDEO_HEIGHT / 2,
+    380,
+    VIDEO_WIDTH / 2,
+    VIDEO_HEIGHT / 2,
+    1150
+  );
+  vignette.addColorStop(0, "rgba(5, 7, 10, 0)");
+  vignette.addColorStop(1, "rgba(5, 7, 10, 0.85)");
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, VIDEO_WIDTH, VIDEO_HEIGHT);
+}
+
+function drawFloatingParticles(
+  ctx: CanvasRenderingContext2D,
+  tMs: number,
+  alphaScale: number,
+  count = 28
+): void {
+  if (alphaScale <= 0.01) return;
+  ctx.save();
+  for (let i = 0; i < count; i += 1) {
+    const baseX = seededRandom(i * 3 + 1) * VIDEO_WIDTH;
+    const baseY = seededRandom(i * 3 + 2) * VIDEO_HEIGHT;
+    const speed = 0.04 + seededRandom(i * 3 + 3) * 0.08;
+    const drift = Math.sin(tMs * 0.0018 + i) * 24;
+    const x = (baseX + drift + VIDEO_WIDTH) % VIDEO_WIDTH;
+    const y = (baseY - tMs * speed + VIDEO_HEIGHT * 4) % VIDEO_HEIGHT;
+    const radius = 2 + seededRandom(i * 7 + 5) * 4.5;
+    const alpha = (0.18 + seededRandom(i * 11 + 9) * 0.42) * alphaScale;
+
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(0, 240, 255, ${alpha.toFixed(3)})`;
+    ctx.shadowColor = CYAN;
+    ctx.shadowBlur = 12;
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawIntroSlam(
+  ctx: CanvasRenderingContext2D,
+  stats: WrappedStats,
+  tMs: number
+): void {
+  const p = clamp(tMs / 900, 0, 1);
+  const flash = Math.sin(clamp(tMs / 340, 0, 1) * Math.PI) * 0.85;
+  drawGridBackground(ctx, tMs, flash);
+
+  // Radial shockwave ring
+  if (tMs >= 140) {
+    const ringP = clamp((tMs - 140) / 560, 0, 1);
+    const ringRadius = lerp(60, 820, easeOutExpo(ringP));
+    const ringAlpha = (1 - ringP) * 0.65;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(VIDEO_WIDTH / 2, VIDEO_HEIGHT / 2, ringRadius, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(0, 240, 255, ${ringAlpha.toFixed(3)})`;
+    ctx.lineWidth = 4 * (1 - ringP) + 1;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Impact shake after slam
+  const shakeDecay = tMs > 160 ? Math.exp(-(tMs - 160) / 140) : 0;
+  const shakeX = (seededRandom(Math.floor(tMs / 16) * 5 + 1) - 0.5) * 34 * shakeDecay;
+  const shakeY = (seededRandom(Math.floor(tMs / 16) * 5 + 2) - 0.5) * 34 * shakeDecay;
+
+  const slamScale = lerp(2.35, 1.0, easeOutExpo(clamp(tMs / 320, 0, 1)));
+  const exitWhip = smoothstep(760, 900, tMs);
+  const scaleX = slamScale * lerp(1, 0.12, exitWhip);
+  const skewX = lerp(0, 0.42, exitWhip);
+  const alpha = (1 - exitWhip) * clamp(tMs / 90, 0, 1);
+
+  ctx.save();
+  ctx.translate(VIDEO_WIDTH / 2 + shakeX, VIDEO_HEIGHT / 2 + shakeY);
+  ctx.transform(1, 0, skewX, 1, 0, 0);
+  ctx.scale(scaleX, slamScale);
+  ctx.globalAlpha = alpha;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  const yearLabel = `${stats.year} WRAPPED`;
+  const usernameLabel = `@${stats.profile.username}`;
+
+  // Glitch chromatic offsets during 120ms - 460ms
+  const glitchIntensity =
+    tMs >= 110 && tMs <= 460 ? (1 - (tMs - 110) / 350) * 18 : 0;
+  if (glitchIntensity > 0.5) {
+    const gx = (seededRandom(Math.floor(tMs / 22)) - 0.5) * glitchIntensity * 2;
+    ctx.fillStyle = "rgba(0, 240, 255, 0.65)";
+    ctx.font = "800 42px Inter, system-ui, sans-serif";
+    ctx.fillText(yearLabel, gx, -84);
+
+    ctx.fillStyle = "rgba(255, 45, 149, 0.55)";
+    ctx.font = "900 84px Inter, system-ui, sans-serif";
+    ctx.fillText(fitText(ctx, usernameLabel, 920), -gx, 24);
+  }
+
+  ctx.shadowColor = "rgba(0, 240, 255, 0.6)";
+  ctx.shadowBlur = 24;
+  ctx.fillStyle = CYAN;
+  ctx.font = "800 42px Inter, system-ui, sans-serif";
+  ctx.fillText(yearLabel, 0, -84);
+
+  ctx.shadowColor = "rgba(0, 240, 255, 0.35)";
+  ctx.shadowBlur = 28;
+  ctx.fillStyle = TEXT_MAIN;
+  ctx.font = "900 84px Inter, system-ui, sans-serif";
+  ctx.fillText(fitText(ctx, usernameLabel, 920), 0, 24);
+
+  // Accent divider bar
+  const barWidth = lerp(0, 320, easeOutExpo(p));
+  ctx.fillStyle = CYAN;
+  ctx.fillRect(-barWidth / 2, 108, barWidth, 5);
+  ctx.restore();
+}
+
+function drawStatCardContent(
+  ctx: CanvasRenderingContext2D,
+  tile: StatTileSpec,
+  rect: Rect,
+  valueOverride: string,
+  compact: boolean,
+  glowBoost = 0
+): void {
+  const { x, y, w, h } = rect;
+  ctx.save();
+
+  // Card body
+  drawRoundedRectPath(ctx, x, y, w, h, compact ? 26 : 36);
+  const cardGrad = ctx.createLinearGradient(x, y, x + w, y + h);
+  cardGrad.addColorStop(0, "rgba(15, 23, 38, 0.96)");
+  cardGrad.addColorStop(1, "rgba(7, 11, 18, 0.98)");
+  ctx.fillStyle = cardGrad;
+  ctx.shadowColor = `rgba(0, 240, 255, ${(0.22 + glowBoost * 0.35).toFixed(3)})`;
+  ctx.shadowBlur = compact ? 24 + glowBoost * 18 : 42;
+  ctx.fill();
+
+  ctx.lineWidth = compact ? 2 : 3;
+  ctx.strokeStyle = `rgba(0, 240, 255, ${(0.38 + glowBoost * 0.55).toFixed(3)})`;
+  ctx.stroke();
+
+  // Inner top cyan highlight bar
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = tile.accent;
+  ctx.fillRect(x + (compact ? 28 : 44), y + (compact ? 22 : 34), compact ? 54 : 88, compact ? 4 : 6);
+
+  const padX = compact ? 28 : 48;
+  const maxTextW = w - padX * 2;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+
+  // Label
+  ctx.fillStyle = TEXT_MUTED;
+  ctx.font = compact
+    ? "700 20px Inter, system-ui, sans-serif"
+    : "700 28px Inter, system-ui, sans-serif";
+  ctx.fillText(fitText(ctx, tile.label, maxTextW), x + padX, y + (compact ? 42 : 68));
+
+  // Primary value
+  ctx.fillStyle = tile.accent;
+  ctx.shadowColor = "rgba(0, 240, 255, 0.32)";
+  ctx.shadowBlur = compact ? 12 : 24;
+  ctx.font = compact
+    ? `900 ${valueOverride.length > 10 ? 38 : 54}px Inter, system-ui, sans-serif`
+    : `900 ${valueOverride.length > 10 ? 72 : 112}px Inter, system-ui, sans-serif`;
+  ctx.fillText(
+    fitText(ctx, valueOverride, maxTextW),
+    x + padX,
+    y + (compact ? 92 : 162)
+  );
+
+  // Subtitle
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = "#cbd5e1";
+  ctx.font = compact
+    ? "500 20px Inter, system-ui, sans-serif"
+    : "500 30px Inter, system-ui, sans-serif";
+  ctx.fillText(
+    fitText(ctx, tile.subtitle, maxTextW),
+    x + padX,
+    y + h - (compact ? 52 : 84)
+  );
+
+  ctx.restore();
+}
+
+function drawRapidAttitudeFlips(
+  ctx: CanvasRenderingContext2D,
+  stats: WrappedStats,
+  tMs: number
+): void {
+  const tiles = buildStatTiles(stats);
+  const rel = clamp(tMs - 900, 0, 3599.999);
+  const cardIndex = Math.floor(rel / 900);
+  const localT = rel - cardIndex * 900;
+  const tile = tiles[cardIndex];
+
+  const enterP = easeOutExpo(clamp(localT / 260, 0, 1));
+  const exitP = smoothstep(710, 900, localT);
+  const rollP = easeOutCubic(clamp((localT - 90) / 560, 0, 1));
+
+  drawGridBackground(ctx, tMs, (1 - enterP) * 0.45 + exitP * 0.25);
+
+  const cardW = 860;
+  const cardH = 440;
+  const centerX = VIDEO_WIDTH / 2;
+  const centerY = VIDEO_HEIGHT / 2;
+
+  const scaleX = lerp(0.08, 1, enterP) * lerp(1, 0.1, exitP);
+  const skewX = lerp(-0.46, 0, enterP) + lerp(0, 0.44, exitP);
+  const offsetX = lerp(340, 0, enterP) + lerp(0, -360, exitP);
+  const alpha = clamp(localT / 80, 0, 1) * (1 - exitP);
+
+  // Glowing cyan whip-pan edge streaks
+  const streakStrength = Math.max(1 - enterP, exitP);
+  if (streakStrength > 0.04) {
+    ctx.save();
+    for (let s = 0; s < 5; s += 1) {
+      const sy = centerY - 180 + s * 90;
+      const sx = centerX + offsetX - 440;
+      const len = 180 + streakStrength * 380;
+      const grad = ctx.createLinearGradient(sx, sy, sx + len, sy);
+      grad.addColorStop(0, "rgba(0, 240, 255, 0)");
+      grad.addColorStop(0.5, `rgba(0, 240, 255, ${(0.55 * streakStrength).toFixed(3)})`);
+      grad.addColorStop(1, "rgba(0, 240, 255, 0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(sx, sy, len, 4);
+    }
+    ctx.restore();
+  }
+
+  let displayValue = tile.displayValue;
+  if (tile.numericTarget !== null) {
+    const rolled = Math.round(tile.numericTarget * rollP);
+    displayValue = `${rolled.toLocaleString("en-US")}${tile.numericSuffix}`;
+  }
+
+  ctx.save();
+  ctx.translate(centerX + offsetX, centerY);
+  ctx.transform(1, 0, skewX, 1, 0, 0);
+  ctx.scale(scaleX, 1);
+  ctx.globalAlpha = alpha;
+
+  drawStatCardContent(
+    ctx,
+    tile,
+    { x: -cardW / 2, y: -cardH / 2, w: cardW, h: cardH },
+    displayValue,
+    false,
+    streakStrength * 0.4
+  );
+
+  // Card step indicator dots above card
+  ctx.globalAlpha = alpha * 0.85;
+  for (let i = 0; i < tiles.length; i += 1) {
+    const dotX = (i - 1.5) * 32;
+    ctx.beginPath();
+    ctx.arc(dotX, -cardH / 2 - 48, i === cardIndex ? 8 : 5, 0, Math.PI * 2);
+    ctx.fillStyle = i === cardIndex ? CYAN : "rgba(148, 163, 184, 0.35)";
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawAvatarCircle(
+  ctx: CanvasRenderingContext2D,
+  stats: WrappedStats,
+  cx: number,
+  cy: number,
+  radius: number,
+  avatarImage?: CanvasImageSource | null
+): void {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.fillStyle = "#0f172a";
+  ctx.shadowColor = "rgba(0, 240, 255, 0.45)";
+  ctx.shadowBlur = 24;
+  ctx.fill();
+
+  if (avatarImage) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius - 3, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(
+      avatarImage,
+      cx - radius,
+      cy - radius,
+      radius * 2,
+      radius * 2
+    );
+    ctx.restore();
+  } else {
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = CYAN;
+    ctx.font = `800 ${Math.round(radius * 0.9)}px Inter, system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("@", cx, cy + 2);
+  }
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = CYAN;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawMasterFrameShell(
+  ctx: CanvasRenderingContext2D,
+  stats: WrappedStats,
+  alpha: number,
+  tMs: number,
+  avatarImage?: CanvasImageSource | null
+): void {
+  if (alpha <= 0.01) return;
+  const { x, y, w, h } = MASTER_FRAME;
+  const pulse = (Math.sin(tMs * 0.004) + 1) * 0.5;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  // Master container card
+  drawRoundedRectPath(ctx, x, y, w, h, 40);
+  const bg = ctx.createLinearGradient(x, y, x + w, y + h);
+  bg.addColorStop(0, "rgba(13, 19, 32, 0.96)");
+  bg.addColorStop(1, "rgba(6, 9, 15, 0.98)");
+  ctx.fillStyle = bg;
+  ctx.shadowColor = `rgba(0, 240, 255, ${(0.14 + pulse * 0.08).toFixed(3)})`;
+  ctx.shadowBlur = 46;
+  ctx.fill();
+
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = `rgba(0, 240, 255, ${(0.38 + pulse * 0.14).toFixed(3)})`;
+  ctx.stroke();
+
+  // Header: Avatar, @username, Archetype badge
+  const padX = 48;
+  const avatarR = 64;
+  const avatarCx = x + padX + avatarR;
+  const avatarCy = y + 118;
+  drawAvatarCircle(ctx, stats, avatarCx, avatarCy, avatarR, avatarImage);
+
+  const textX = avatarCx + avatarR + 28;
+  const maxHeaderTextW = w - (textX - x) - padX;
+
+  ctx.shadowBlur = 0;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.fillStyle = CYAN;
+  ctx.font = "700 22px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.fillText(`GITHUB WRAPPED ${stats.year}`, textX, y + 58);
+
+  ctx.fillStyle = TEXT_MAIN;
+  ctx.font = "900 54px Inter, system-ui, sans-serif";
+  ctx.fillText(
+    fitText(ctx, `@${stats.profile.username}`, maxHeaderTextW),
+    textX,
+    y + 92
+  );
+
+  // Archetype badge
+  const badgeY = y + 220;
+  const badgeText = `${stats.year} Archetype · ${stats.persona}`;
+  ctx.font = "700 24px Inter, system-ui, sans-serif";
+  const badgeW = Math.min(w - padX * 2, ctx.measureText(badgeText).width + 48);
+  drawRoundedRectPath(ctx, x + padX, badgeY, badgeW, 56, 28);
+  ctx.fillStyle = "rgba(0, 240, 255, 0.14)";
+  ctx.fill();
+  ctx.lineWidth = 1.8;
+  ctx.strokeStyle = CYAN;
+  ctx.stroke();
+
+  ctx.fillStyle = CYAN;
+  ctx.textBaseline = "middle";
+  ctx.fillText(
+    fitText(ctx, badgeText, badgeW - 36),
+    x + padX + 24,
+    badgeY + 29
+  );
+
+  // Divider below header
+  ctx.strokeStyle = "rgba(0, 240, 255, 0.16)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(x + padX, y + 324);
+  ctx.lineTo(x + w - padX, y + 324);
+  ctx.stroke();
+
+  // Section label above 2x2 grid
+  ctx.textBaseline = "top";
+  ctx.fillStyle = TEXT_MUTED;
+  ctx.font = "700 21px Inter, system-ui, sans-serif";
+  ctx.fillText("YEARLY TELEMETRY", x + padX, y + 362);
+
+  // Lower highlights section (Top Repo, Peak Day, Footer Watermark)
+  const lowerY = GRID_TOP + TILE_H * 2 + GRID_GAP + 52;
+  const boxW = w - padX * 2;
+
+  // Top Repo card
+  drawRoundedRectPath(ctx, x + padX, lowerY, boxW, 136, 22);
+  ctx.fillStyle = "rgba(14, 22, 36, 0.9)";
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = "rgba(0, 240, 255, 0.22)";
+  ctx.stroke();
+
+  ctx.fillStyle = TEXT_MUTED;
+  ctx.font = "700 19px Inter, system-ui, sans-serif";
+  ctx.fillText("TOP REPOSITORY", x + padX + 28, lowerY + 24);
+
+  const topRepoLabel = stats.repos.topRepo
+    ? `${stats.repos.topRepo.name} (${stats.repos.topRepo.stars.toLocaleString("en-US")} ★ · ${stats.repos.topRepo.size.toLocaleString("en-US")} KB)`
+    : "No owned repositories";
+  ctx.fillStyle = TEXT_MAIN;
+  ctx.font = "700 30px Inter, system-ui, sans-serif";
+  ctx.fillText(
+    fitText(ctx, topRepoLabel, boxW - 56),
+    x + padX + 28,
+    lowerY + 66
+  );
+
+  // Peak Day card
+  const peakY = lowerY + 158;
+  drawRoundedRectPath(ctx, x + padX, peakY, boxW, 136, 22);
+  ctx.fillStyle = "rgba(14, 22, 36, 0.9)";
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = "rgba(0, 240, 255, 0.22)";
+  ctx.stroke();
+
+  ctx.fillStyle = TEXT_MUTED;
+  ctx.font = "700 19px Inter, system-ui, sans-serif";
+  ctx.fillText("PEAK CONTRIBUTION DAY", x + padX + 28, peakY + 24);
+
+  const peakLabel = stats.contributions.bestDay
+    ? `${stats.contributions.bestDay.count.toLocaleString("en-US")} contributions on ${stats.contributions.bestDay.date}`
+    : stats.contributions.available
+      ? "0 contributions recorded"
+      : "Requires GITHUB_TOKEN or OAuth sign-in";
+  ctx.fillStyle = CYAN;
+  ctx.font = "700 30px Inter, system-ui, sans-serif";
+  ctx.fillText(
+    fitText(ctx, peakLabel, boxW - 56),
+    x + padX + 28,
+    peakY + 66
+  );
+
+  // Footer watermark
+  ctx.textAlign = "center";
+  ctx.textBaseline = "bottom";
+  ctx.fillStyle = "rgba(148, 163, 184, 0.78)";
+  ctx.font = "700 24px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.fillText("gh-wrapped-2026", VIDEO_WIDTH / 2, y + h - 40);
+
+  ctx.restore();
+}
+
+function drawConvergenceAndLockIn(
+  ctx: CanvasRenderingContext2D,
+  stats: WrappedStats,
+  tMs: number,
+  options?: RenderWrappedFrameOptions
+): void {
+  const tiles = buildStatTiles(stats);
+  const inConvergence = tMs < 5500;
+  const convP = inConvergence ? clamp((tMs - 4500) / 1000, 0, 1) : 1;
+  const snap = springSnap(convP);
+
+  const lockPulse = inConvergence
+    ? Math.sin(smoothstep(0.65, 1, convP) * Math.PI) * 0.45
+    : 0.12 + Math.sin((tMs - 5500) * 0.0035) * 0.08;
+
+  drawGridBackground(ctx, tMs, lockPulse * 0.5);
+
+  // Floating particles ramp up smoothly into Master Card Lock-In
+  const particleAlpha = inConvergence ? smoothstep(0.4, 1, convP) * 0.75 : 1;
+  drawFloatingParticles(ctx, tMs, particleAlpha);
+
+  // Master frame fades in during convergence
+  const shellAlpha = inConvergence ? easeOutCubic(clamp(convP / 0.55, 0, 1)) : 1;
+  drawMasterFrameShell(ctx, stats, shellAlpha, tMs, options?.avatarImage);
+
+  // 4 stat cards zoom out from center and snap-lock into the 2x2 grid
+  const startW = 620;
+  const startH = 340;
+  for (let i = 0; i < tiles.length; i += 1) {
+    const target = TILE_TARGETS[i];
+    const staggerX = (i % 2 === 0 ? -1 : 1) * 36 * (1 - snap);
+    const staggerY = (i < 2 ? -1 : 1) * 36 * (1 - snap);
+    const startX = VIDEO_WIDTH / 2 - startW / 2 + staggerX;
+    const startY = VIDEO_HEIGHT / 2 - startH / 2 + staggerY;
+
+    const currentRect: Rect = {
+      x: lerp(startX, target.x, snap),
+      y: lerp(startY, target.y, snap),
+      w: lerp(startW, target.w, snap),
+      h: lerp(startH, target.h, snap),
+    };
+
+    const cardSnapFlash = inConvergence
+      ? Math.sin(smoothstep(0.7, 1, convP) * Math.PI) * 0.5
+      : 0.1;
+
+    drawStatCardContent(
+      ctx,
+      tiles[i],
+      currentRect,
+      tiles[i].displayValue,
+      true,
+      cardSnapFlash
+    );
+  }
+}
+
+/**
+ * Preload a GitHub avatar URL with CORS enabled for safe HTMLCanvasElement export.
+ */
+export async function loadAvatarImage(
+  avatarUrl?: string | null
+): Promise<HTMLImageElement | null> {
+  if (!avatarUrl || typeof Image === "undefined") {
+    return null;
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = avatarUrl;
+  });
+}
+
+/**
+ * Draw a single 1080x1920 portrait frame of the 7.5s Neon Noir Wrapped animation onto a 2D context.
+ */
+export function drawWrappedFrame(
+  ctx: CanvasRenderingContext2D,
+  stats: WrappedStats,
+  tMs: number,
+  options?: RenderWrappedFrameOptions
+): void {
+  const clampedT = clamp(tMs, 0, VIDEO_DURATION_MS);
+
+  if (clampedT < 900) {
+    drawIntroSlam(ctx, stats, clampedT);
+    return;
+  }
+
+  if (clampedT < 4500) {
+    drawRapidAttitudeFlips(ctx, stats, clampedT);
+    return;
+  }
+
+  drawConvergenceAndLockIn(ctx, stats, clampedT, options);
+}
+
+/**
+ * Ensure the target canvas is 1080x1920 and render the Neon Noir animation frame at timestamp `t` (ms).
+ */
+export function renderWrappedFrame(
+  canvas: HTMLCanvasElement,
+  stats: WrappedStats,
+  t: number,
+  options?: RenderWrappedFrameOptions
+): void {
+  if (canvas.width !== VIDEO_WIDTH) {
+    canvas.width = VIDEO_WIDTH;
+  }
+  if (canvas.height !== VIDEO_HEIGHT) {
+    canvas.height = VIDEO_HEIGHT;
+  }
+
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    throw new Error("2D canvas context is not available.");
+  }
+
+  drawWrappedFrame(ctx, stats, t, options);
+}
